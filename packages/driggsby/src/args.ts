@@ -13,6 +13,7 @@ import { parseInit } from "./args-init.ts";
 import { parseLogin } from "./args-login.ts";
 import { parseMcpSetup } from "./args-mcp-setup.ts";
 import { parseListen } from "./args-listen.ts";
+import { parseSync } from "./args-sync.ts";
 import { parseQuery } from "./args-query.ts";
 import { parseReplay } from "./args-replay.ts";
 import { parseAccounts, parseImport } from "./args-import.ts";
@@ -54,7 +55,7 @@ interface CommandLevel {
 const ROOT_LEVEL: CommandLevel = {
   helpText: ROOT_HELP,
   usage: ROOT_USAGE,
-  subcommands: ["mcp", "login", "logout", "init", "dev", "deploy", "rollback", "versions", "delete", "query", "listen", "channel", "rules", "items", "import", "accounts"],
+  subcommands: ["mcp", "login", "logout", "init", "dev", "deploy", "rollback", "versions", "delete", "query", "listen", "channel", "sync", "rules", "items", "import", "accounts"],
   longFlags: ["help", "version"],
   subcommandFlags: [
     { name: "mcp", longFlags: ["help"] },
@@ -68,6 +69,7 @@ const ROOT_LEVEL: CommandLevel = {
     { name: "delete", longFlags: ["yes", "help"] },
     { name: "query", longFlags: ["sql", "params", "help"] },
     { name: "listen", longFlags: ["json", "help"] },
+    { name: "sync", longFlags: ["watch", "json", "help"] },
     { name: "channel", longFlags: ["help"] },
     { name: "rules", longFlags: ["params", "params-file", "yes", "help"] },
     { name: "items", longFlags: ["params", "params-file", "yes", "help"] },
@@ -157,6 +159,8 @@ function dispatchSubcommand(name: string, rest: string[]): ParsedCommand {
       return parseQuery(rest);
     case "listen":
       return parseListen(rest);
+    case "sync":
+      return parseSync(rest);
     case "channel":
       return parseBareCommand({ kind: "channel" }, CHANNEL_HELP, "Usage: npx driggsby@latest channel", rest);
     case "rules":
