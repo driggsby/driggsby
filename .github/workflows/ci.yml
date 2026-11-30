@@ -78,6 +78,18 @@ jobs:
           node packages/driggsby/bin/driggsby.js --version
           node packages/driggsby/bin/driggsby.js mcp setup claude-code --print
           node packages/driggsby/bin/driggsby.js mcp setup other
+          node packages/driggsby/bin/driggsby.js sync --help
+
+      # sync needs Node 22.13 or newer: on the floor it must refuse, before
+      # any request, with the message naming the version it needs (exit 1 by
+      # design). env -i keeps any ambient sign-in out of it.
+      - name: Smoke sync's Node requirement on the engines floor
+        run: |
+          if env -i PATH="$PATH" HOME="$RUNNER_TEMP" node packages/driggsby/bin/driggsby.js sync 2> sync-smoke-stderr.txt; then
+            echo "driggsby sync on Node 18 must fail" >&2
+            exit 1
+          fi
+          grep -q "needs Node.js 22.13 or newer" sync-smoke-stderr.txt
 
       # The standalone deploy bin with no token must load cleanly on Node 18
       # and refuse with the message naming DRIGGSBY_TOKEN (exit 1 by design).
@@ -112,6 +124,45 @@ jobs:
             }
             console.log('deploy library manifest + hashing OK on ' + process.version);
           "
+
+      # sync's own floor, last so every step above stays on Node 18: on
+      # Node 22.13 the built copy store writes a file through node:sqlite,
+      # and Node's experimental-feature line for it stays out of the output.
+      - name: Set up Node.js 22.13 (sync's floor)
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6
+        with:
+          node-version: "22.13.0"
+
+      - name: Smoke the built sync store on sync's floor
+        run: |
+          # A fresh private home, so the copy's folder never depends on how
+          # the runner set up its own.
+          SYNC_HOME="$(mktemp -d)"
+          export SYNC_HOME
+          node --input-type=module -e "
+            const { openStore } = await import('./packages/driggsby/dist/sync/sync-store.js');
+            const store = await openStore(process.env.SYNC_HOME);
+            const result = store.apply({ kind: 'ok', dataAsOf: '2026-01-01T00:00:00Z', tables: { holdings: { tag: 'a.b', columns: [{ name: 'ticker_symbol', type: 'TEXT' }], rows: [['FAKEA']], rowCount: 1 } } }, '2026-01-01T00:00:05Z');
+            store.close();
+            if (result.counts.holdings !== 1) {
+              throw new Error('unexpected counts');
+            }
+            // SQLite's error codes reach the CLI on this Node too: a file
+            // that isn't SQLite at all reads as not a copy.
+            const { mkdirSync, writeFileSync } = await import('node:fs');
+            const other = process.env.SYNC_HOME + '/other';
+            mkdirSync(other + '/.driggsby', { recursive: true, mode: 0o700 });
+            writeFileSync(other + '/.driggsby/driggsby.db', 'not a SQLite file');
+            const refused = await openStore(other).then(() => null, (error) => error);
+            if (refused === null || !String(refused.message).includes(\"isn't a Driggsby copy\")) {
+              throw new Error('a non-SQLite file was not refused as not a copy');
+            }
+            console.log('sync store OK on ' + process.version);
+          " 2> sync-floor-stderr.txt
+          if grep -q "ExperimentalWarning" sync-floor-stderr.txt; then
+            cat sync-floor-stderr.txt >&2
+            exit 1
+          fi
 
   npm-publish-surface:
     name: npm publish surface
