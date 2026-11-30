@@ -15,6 +15,7 @@ import { runRollback } from "./deploy/rollback-command.ts";
 import { runVersions } from "./deploy/versions-command.ts";
 import { runChannel } from "./channel/channel-command.ts";
 import { runListen } from "./listen/listen-command.ts";
+import { runSync } from "./sync/sync-command.ts";
 import { runQuery } from "./query/query-command.ts";
 import { runImport } from "./import/import-command.ts";
 import { runItems } from "./items/items-command.ts";
@@ -60,6 +61,8 @@ async function run(argv: string[]): Promise<number> {
       return await runQuery({ tool: command.tool, params: command.params });
     case "listen":
       return await runListen({ json: command.json });
+    case "sync":
+      return await runSync({ watch: command.watch, json: command.json });
     case "channel":
       return await runChannel();
     case "rules":
