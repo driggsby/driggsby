@@ -15,6 +15,7 @@ import { requestSync } from "./sync-client.ts";
 import {
   busy,
   changeLines,
+  COPY_MOVED,
   GIT_WARNING,
   isoSeconds,
   jsonLine,
@@ -195,6 +196,11 @@ async function watch(w: Watch): Promise<void> {
   if (trouble !== null) say(trouble);
   for (let checks = 0; w.runtime.maxChecks === undefined || checks < w.runtime.maxChecks; checks += 1) {
     await w.runtime.sleep(CHECK_INTERVAL_MS);
+    // Moved or deleted (an agent starting over, say): stop rather than keep
+    // updating a file no one can find.
+    if (!w.store.stillAtPath()) {
+      throw new CliError(COPY_MOVED, 1);
+    }
     const outcome = await check(w.store, w.session, w.runtime);
     if (outcome.kind === "needs-pro") {
       say(PRO_ENDED);

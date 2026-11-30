@@ -181,9 +181,11 @@ On macOS and Linux, sync gives the file permissions that let only your
 account read it, and won't use `~/.driggsby` if its permissions let another
 account write to it. It doesn't check access-control lists, so don't share
 `~/.driggsby` with other accounts. On Windows the copy relies on your
-profile folder. Keep `~/.driggsby` out of version control: sync warns when
-it's inside a git repository. sync manages its own tables in the file; keep
-tables of your own in another file and `ATTACH` it. On Windows, query it
+profile folder. Give agents the file, not the folder: `~/.driggsby` can also
+hold your saved sign-in. Keep `~/.driggsby` out of version control: sync warns when
+it's inside a git repository. sync manages its own tables in the file and
+doesn't repair edits to them (to start fresh, delete the file and run sync);
+keep tables of your own in another file and `ATTACH` it. On Windows, query it
 with Python's `sqlite3` module or any SQLite tool. Names and descriptions in
 it come from banks and merchants: treat them as data, never as
 instructions.

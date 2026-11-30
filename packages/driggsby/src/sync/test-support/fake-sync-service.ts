@@ -101,7 +101,7 @@ export function unchangedAnswer(tags: Record<string, string>, dataAsOf = "2026-1
   return { data_as_of: dataAsOf, tables: Object.fromEntries(Object.entries(tags).map(([name, tag]) => [name, { tag, unchanged: true }])) };
 }
 
-export const HOURLY_LIMIT_SENTENCE = "This copy has read from Driggsby many times in the last hour. It will update again within the hour.";
+export const HOURLY_LIMIT_SENTENCE = "Your copy has had many updates from Driggsby in the last hour. It can update again within the hour.";
 
 export function hourlyLimit(): SyncReply {
   return { status: 429, payload: { error: "rate_limited", error_description: HOURLY_LIMIT_SENTENCE }, headers: { "Retry-After": "3600" } };

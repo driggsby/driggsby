@@ -29,6 +29,9 @@ const DEFAULT_BUSY_TIMEOUT_MS = 5_000;
 // SQLite's primary result codes; node:sqlite reports extended ones, whose
 // low byte is the primary.
 const SQLITE_BUSY = 5;
+// What the read-only check gets from a file whose journal it may not roll
+// back: never a copy, which runs in WAL mode.
+const SQLITE_READONLY = 8;
 const SQLITE_CORRUPT = 11;
 const SQLITE_CANTOPEN = 14;
 const SQLITE_NOTADB = 26;
@@ -45,7 +48,7 @@ export const NOT_A_COPY_MESSAGE =
   "The file at ~/.driggsby/driggsby.db isn't a Driggsby copy, so sync won't change it. Move it away, then run sync again.";
 export const NEWER_MESSAGE = "This copy was written by a newer version of driggsby. Run the latest version:\n  npx driggsby@latest sync";
 export const DAMAGED_MESSAGE =
-  "The copy at ~/.driggsby/driggsby.db is damaged, so sync can't update it. Move it away (or delete it), then run sync again for a fresh one:\n  npx driggsby@latest sync";
+  "The copy at ~/.driggsby/driggsby.db is damaged, so sync can't update it. Stop any running sync --watch, move the file away (or delete it), then run sync again for a fresh one:\n  npx driggsby@latest sync";
 export const CANT_OPEN_MESSAGE =
   "sync can't open the copy in ~/.driggsby with this account's permissions. Check that the folder and the copy are yours, then run sync again.";
 
@@ -69,6 +72,10 @@ export interface SyncStore {
   readonly hasCopy: boolean;
   heldTags: () => Partial<Record<SyncTableName, string>>;
   apply: (answer: OkAnswer, checkedAt: string, sent?: Partial<Record<SyncTableName, string>>) => ApplyResult;
+  // The file this store opened is still the one at its path: false once it
+  // was moved or deleted (a watch then stops rather than update a file no
+  // one can find).
+  stillAtPath: () => boolean;
   close: () => void;
 }
 
@@ -99,21 +106,35 @@ export async function openStore(home: string, options: { busyTimeoutMs?: number 
     if (error instanceof CliError) throw error;
     throw new CliError(CANT_OPEN_MESSAGE, 1);
   }
+  const busyTimeout = `PRAGMA busy_timeout = ${String(Math.max(0, Math.trunc(options.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS)))}`;
   let db: DatabaseSync | null = null;
   try {
-    db = new Database(path);
-    db.exec(`PRAGMA busy_timeout = ${String(Math.max(0, Math.trunc(options.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS)))}`);
-    const state = copyState(db);
+    // Read-only first: opening another app's database read-write would fold
+    // its log into it or roll back its journal, changing a file that isn't
+    // a copy.
+    const state = classify(Database, path, busyTimeout);
     if (state === "foreign") throw new CliError(NOT_A_COPY_MESSAGE, 1);
     if (state === "newer") throw new CliError(NEWER_MESSAGE, 1);
     // Only now that it's a copy (or an empty new file) is anything about it
     // changed.
     makePrivate(path, uid);
+    db = new Database(path);
+    db.exec(busyTimeout);
     db.exec("PRAGMA journal_mode = WAL");
     return new Store(db, path, state === "older", state !== "fresh");
   } catch (error) {
     db?.close();
     throw openFailure(error);
+  }
+}
+
+function classify(Database: typeof DatabaseSync, path: string, busyTimeout: string): ReturnType<typeof copyState> {
+  const probe = new Database(path, { readOnly: true });
+  try {
+    probe.exec(busyTimeout);
+    return copyState(probe);
+  } finally {
+    probe.close();
   }
 }
 
@@ -167,8 +188,10 @@ function sideFiles(path: string): string[] {
   return [path, `${path}-wal`, `${path}-shm`, `${path}-journal`];
 }
 
+// One name only: a second name could be a file the person keeps elsewhere,
+// which SQLite would write over.
 function ownPlainFile(found: Stats, uid: number | undefined): boolean {
-  return found.isFile() && (uid === undefined || found.uid === uid);
+  return found.isFile() && (uid === undefined || (found.uid === uid && found.nlink === 1));
 }
 
 // lstat: a link reads as a link, never as what it points to.
@@ -186,7 +209,7 @@ function statIfThere(file: string): Stats | null {
 function openFailure(error: unknown): Error {
   if (error instanceof CliError) return error;
   if (isBusy(error)) return new StoreBusy();
-  if (errcode(error) === SQLITE_NOTADB) return new CliError(NOT_A_COPY_MESSAGE, 1);
+  if (errcode(error) === SQLITE_NOTADB || errcode(error) === SQLITE_READONLY) return new CliError(NOT_A_COPY_MESSAGE, 1);
   if (errcode(error) === SQLITE_CORRUPT) return new CliError(DAMAGED_MESSAGE, 1);
   if (errcode(error) === SQLITE_CANTOPEN || errorCode(error) === "EACCES" || errorCode(error) === "EPERM") return new CliError(CANT_OPEN_MESSAGE, 1);
   return error instanceof Error ? error : new Error("the copy couldn't be opened");
@@ -201,9 +224,22 @@ function copyState(db: DatabaseSync): "fresh" | "current" | "older" | "newer" | 
   if (entries.length === 0) return pragma(db, "user_version") === 0 && pragma(db, "application_id") === 0 ? "fresh" : "foreign";
   const tables = entries.filter((entry) => entry.type === "table").map((entry) => String(entry.name));
   if (!tables.includes("driggsby_sync")) return "foreign";
-  const format = db.prepare("SELECT format FROM driggsby_sync LIMIT 1").get()?.format;
-  if (typeof format === "number" && format > FILE_FORMAT) return "newer";
+  const format = storedFormat(db);
+  if (format === null) return "foreign";
+  if (format > FILE_FORMAT) return "newer";
   return format === FILE_FORMAT && tables.includes("driggsby_sync_tags") ? "current" : "older";
+}
+
+// The copy's format, 0 when it has none yet, or null for a driggsby_sync
+// table of another shape.
+function storedFormat(db: DatabaseSync): number | null {
+  try {
+    const format = db.prepare("SELECT format FROM driggsby_sync LIMIT 1").get()?.format;
+    if (format === undefined) return 0;
+    return typeof format === "number" ? format : null;
+  } catch {
+    return null;
+  }
 }
 
 function pragma(db: DatabaseSync, name: "user_version" | "application_id"): unknown {
@@ -212,6 +248,7 @@ function pragma(db: DatabaseSync, name: "user_version" | "application_id"): unkn
 
 class Store implements SyncStore {
   private readonly db: DatabaseSync;
+  private readonly opened: Stats;
   private rebuild: boolean;
   readonly path: string;
   hasCopy: boolean;
@@ -219,8 +256,14 @@ class Store implements SyncStore {
   constructor(db: DatabaseSync, path: string, rebuild: boolean, hasCopy: boolean) {
     this.db = db;
     this.path = path;
+    this.opened = lstatSync(path);
     this.rebuild = rebuild;
     this.hasCopy = hasCopy;
+  }
+
+  stillAtPath(): boolean {
+    const now = statIfThere(this.path);
+    return now !== null && now.dev === this.opened.dev && now.ino === this.opened.ino;
   }
 
   // Only tags Driggsby would take back: a tag edited by hand would refuse
@@ -244,6 +287,9 @@ class Store implements SyncStore {
     this.begin();
     const changed: SyncTableName[] = [];
     try {
+      // A newer CLI wrote the copy since this one opened it (an old watch
+      // left running): never write over it, nor mark it as this format.
+      if ((storedFormat(this.db) ?? 0) > FILE_FORMAT) throw new CliError(NEWER_MESSAGE, 1);
       if (this.rebuild) this.dropOwnTables();
       this.ensureOwnTables();
       for (const name of SYNC_TABLES) {
@@ -260,7 +306,9 @@ class Store implements SyncStore {
         changed.push(name);
         this.db.prepare("INSERT INTO driggsby_sync_tags (name, tag) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET tag = excluded.tag").run(name, table.tag);
       }
-      this.db.prepare("UPDATE driggsby_sync SET checked_at = ?, format = ?").run(checkedAt, FILE_FORMAT);
+      // The format is written only when sync's tables are made (a new copy,
+      // a rebuild), never moved by an apply.
+      this.db.prepare("UPDATE driggsby_sync SET checked_at = ?").run(checkedAt);
       if (changed.length > 0 || this.rebuild) {
         this.db.prepare("UPDATE driggsby_sync SET data_as_of = ?").run(answer.dataAsOf);
       }

@@ -147,6 +147,16 @@ jobs:
             if (result.counts.holdings !== 1) {
               throw new Error('unexpected counts');
             }
+            // SQLite's error codes reach the CLI on this Node too: a file
+            // that isn't SQLite at all reads as not a copy.
+            const { mkdirSync, writeFileSync } = await import('node:fs');
+            const other = process.env.SYNC_HOME + '/other';
+            mkdirSync(other + '/.driggsby', { recursive: true, mode: 0o700 });
+            writeFileSync(other + '/.driggsby/driggsby.db', 'not a SQLite file');
+            const refused = await openStore(other).then(() => null, (error) => error);
+            if (refused === null || !String(refused.message).includes(\"isn't a Driggsby copy\")) {
+              throw new Error('a non-SQLite file was not refused as not a copy');
+            }
             console.log('sync store OK on ' + process.version);
           " 2> sync-floor-stderr.txt
           if grep -q "ExperimentalWarning" sync-floor-stderr.txt; then

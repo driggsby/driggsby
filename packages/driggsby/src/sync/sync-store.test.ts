@@ -1,7 +1,7 @@
 // The copy's data: what an apply writes, and that a reader or a second sync
 // never sees part of one. Where the copy may live is sync-store-place.test.ts.
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
@@ -179,6 +179,33 @@ test("a copy written by a newer CLI is left as it is, with how to update", async
     newer.close();
     await assert.rejects(openStore(home), (error: unknown) => error instanceof CliError && error.message === NEWER_MESSAGE);
     assert.equal(read(copy, "select format from driggsby_sync")[0]?.format, FILE_FORMAT + 1);
+  });
+});
+
+// A watch from an older CLI left running must never mark a newer CLI's
+// copy as its own format: every newer run would then rebuild it whole.
+test("an apply never sets the copy back from a newer format", async () => {
+  await inHome(async ({ home, copy }) => {
+    const store = await openStore(home);
+    store.apply(FIRST, "2026-12-01T15:30:05Z");
+    const newer = new DatabaseSync(copy);
+    newer.exec(`UPDATE driggsby_sync SET format = ${String(FILE_FORMAT + 1)}`);
+    newer.close();
+    assert.throws(() => store.apply(answer({ holdings: { tag: "h.2", unchanged: true } }), "2026-12-01T15:31:00Z", store.heldTags()),
+      (error: unknown) => error instanceof CliError && error.message === NEWER_MESSAGE);
+    store.close();
+    assert.deepEqual(read(copy, "select format, checked_at from driggsby_sync"), [{ format: FILE_FORMAT + 1, checked_at: "2026-12-01T15:30:05Z" }]);
+  });
+});
+
+test("the copy knows when it's still the file at its place, and when it was moved or deleted", { skip: process.platform === "win32" }, async () => {
+  await inHome(async ({ home, copy }) => {
+    const store = await openStore(home);
+    store.apply(FIRST, "2026-12-01T15:30:05Z");
+    assert.equal(store.stillAtPath(), true);
+    rmSync(copy);
+    assert.equal(store.stillAtPath(), false);
+    store.close();
   });
 });
 

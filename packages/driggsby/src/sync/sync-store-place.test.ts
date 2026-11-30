@@ -3,7 +3,7 @@
 // Linux nothing at the place is changed until SQLite confirms a copy (or
 // an empty new file); Windows has no owners or modes to check.
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -98,6 +98,46 @@ test("a folder or a link where the copy or a file beside it belongs is refused, 
       assert.equal(mode(target), 0o644);
     });
   }
+});
+
+// A second name could be one the person keeps elsewhere (a planted link to
+// their own file, say): SQLite would write log pages over it.
+test("a file beside the copy with a second name is refused, and the file it names is left as it was", posix, async () => {
+  await inHome(async ({ home, folder, copy }) => {
+    mkdirSync(folder, { mode: 0o700 });
+    const target = join(home, "notes.txt");
+    writeFileSync(target, "made-up notes");
+    linkSync(target, `${copy}-wal`);
+    await assert.rejects(openStore(home), refusedWith(NOT_YOURS_MESSAGE));
+    assert.equal(readFileSync(target, "utf8"), "made-up notes");
+  });
+});
+
+// Checked over a read-only connection: opening another app's database
+// read-write would fold its log into it, or roll back its journal.
+test("another app's database with a log not yet folded in keeps its bytes and its log when refused", async () => {
+  await inHome(async ({ home, folder, copy }) => {
+    mkdirSync(folder, { mode: 0o700 });
+    const theirs = join(home, "theirs.db");
+    const writer = new DatabaseSync(theirs);
+    writer.exec("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; CREATE TABLE budget (month TEXT); INSERT INTO budget VALUES ('2026-11')");
+    copyFileSync(theirs, copy);
+    copyFileSync(`${theirs}-wal`, `${copy}-wal`);
+    writer.close();
+    const before = [readFileSync(copy), readFileSync(`${copy}-wal`)];
+    await assert.rejects(openStore(home), refusedWith(NOT_A_COPY_MESSAGE));
+    assert.deepEqual([readFileSync(copy), readFileSync(`${copy}-wal`)], before);
+  });
+});
+
+test("a file with a driggsby_sync table of another shape isn't a copy", async () => {
+  await inHome(async ({ home, folder, copy }) => {
+    mkdirSync(folder, { mode: 0o700 });
+    const theirs = new DatabaseSync(copy);
+    theirs.exec("CREATE TABLE driggsby_sync (note TEXT)");
+    theirs.close();
+    await assert.rejects(openStore(home), refusedWith(NOT_A_COPY_MESSAGE));
+  });
 });
 
 test("a file beside the copy that another account owns is refused", posix, async () => {

@@ -8,7 +8,7 @@ import { CliError } from "../cli-error.ts";
 import type { CredentialEnvironment } from "../credentials/store.ts";
 import { makeEnvironment } from "../deploy/test-support/deploy-command-harness.ts";
 import { CHECK_INTERVAL_MS, runSync, type SyncIo, type SyncOptions } from "./sync-command.ts";
-import { STORE_BUSY } from "./sync-output.ts";
+import { COPY_MOVED, STORE_BUSY } from "./sync-output.ts";
 import { FIRST_TAGS, firstAnswer, HOURLY_LIMIT_SENTENCE, hourlyLimit, sentTable, startFakeSyncService, type SyncReply, unchangedAnswer } from "./test-support/fake-sync-service.ts";
 
 // Every made-up home folder, each holding a made-up copy, goes when this
@@ -41,10 +41,15 @@ async function environment(platform: NodeJS.Platform = "darwin", signedIn = true
 async function sync(
   replies: SyncReply[],
   options: Partial<SyncOptions> = {},
-  more: { env?: CredentialEnvironment; nodeVersion?: string; maxChecks?: number } = {},
+  more: { env?: CredentialEnvironment; nodeVersion?: string; maxChecks?: number; onRequest?: (index: number, home: string) => void } = {},
 ) {
-  const fake = await startFakeSyncService((_seen, index) => replies[Math.min(index, replies.length - 1)] ?? { status: 500, payload: {} });
+  let home = "";
+  const fake = await startFakeSyncService((_seen, index) => {
+    more.onRequest?.(index, home);
+    return replies[Math.min(index, replies.length - 1)] ?? { status: 500, payload: {} };
+  });
   const env = more.env ?? (await environment());
+  home = env.homeDirectory;
   const io = captured();
   const waits: number[] = [];
   let clock = Date.parse("2026-12-01T15:30:05Z");
@@ -179,7 +184,7 @@ test("--watch checks once a minute, prints a line only on change, and keeps goin
   assert.equal(seen.length, 4);
   assert.deepEqual(waits, [CHECK_INTERVAL_MS, CHECK_INTERVAL_MS, CHECK_INTERVAL_MS]);
   const out = io.stdout();
-  assert.match(out, /checking once a minute; press Ctrl\+C to stop\./);
+  assert.match(out, /^Checking Driggsby once a minute to keep .*driggsby\.db current; press Ctrl\+C to stop\.$/m);
   assert.match(out, /Couldn't reach Driggsby; trying again each minute\./);
   assert.match(out, /Back to normal; checking once a minute\./);
   assert.match(out, /^2026-12-01 15:33 UTC {2}updated cash_transactions \(3 rows\)$/m);
@@ -193,6 +198,18 @@ test("--watch keeps going when its very first check can't reach Driggsby, and st
   assert.ok(out.indexOf("Couldn't reach") < out.indexOf("Your Driggsby copy is up to date"), out);
 
   await assert.rejects(sync([{ status: 200, payload: firstAnswer() }, noPro], { watch: true }, { maxChecks: 5 }), refusal((message) => message.includes(PRO_SENTENCE)));
+});
+
+// An agent deletes the copy and syncs again while a watch runs: the watch
+// stops instead of updating a file no one can find.
+test("--watch stops when its copy was moved or deleted", { skip: process.platform === "win32" }, async () => {
+  const removeTheCopy = (index: number, home: string): void => {
+    if (index === 1) rmSync(join(home, ".driggsby", "driggsby.db"));
+  };
+  await assert.rejects(
+    sync([{ status: 200, payload: firstAnswer() }, { status: 200, payload: unchangedAnswer(FIRST_TAGS) }], { watch: true }, { maxChecks: 5, onRequest: removeTheCopy }),
+    refusal((message) => message === COPY_MOVED),
+  );
 });
 
 test("--json keeps stdout to results and puts a watch's status lines on stderr", async () => {
