@@ -313,7 +313,7 @@ test("--watch checks once a minute, prints a line only on change, and keeps goin
   assert.equal(out.match(/updated cash_transactions/g)?.length, 1);
 });
 
-// The one lever Driggsby has to slow every watch at once.
+// A watch waits as long as Driggsby asks.
 test("--watch waits as long as Driggsby asks, within half a minute and an hour", async () => {
   for (const [asked, waited, said] of [[300, 300_000, "every 5 minutes"], [5, 30_000, "every 30 seconds"], [86_400, 3_600_000, "every 60 minutes"]] as const) {
     const driggsby = new FakeDriggsby();
@@ -322,6 +322,35 @@ test("--watch waits as long as Driggsby asks, within half a minute and an hour",
     assert.deepEqual(waits, [waited, waited], String(asked));
     assert.match(io.stdout(), new RegExp(`Checking Driggsby ${said} to keep`), String(asked));
   }
+});
+
+test("after a busy check, --watch waits the longer of its interval and the wait Driggsby asked for", async () => {
+  const driggsby = new FakeDriggsby();
+  const busy: SyncReply = { status: 503, payload: { error: "busy" }, headers: { "Retry-After": "300" } };
+  const { waits } = await sync((seen, index) => (index === 1 ? busy : { status: 200, payload: driggsby.answer(seen.body) }), { watch: true },
+    { maxChecks: 3 });
+  assert.deepEqual(waits, [CHECK_INTERVAL_MS, 300_000, CHECK_INTERVAL_MS]);
+});
+
+// A copy Driggsby can't safely serve: its words, and the watch stops
+// rather than ask again each minute.
+test("a refusal like a copy too large ends a single run, a watch, and an update partway, leaving the copy as it was", async () => {
+  const tooLarge: SyncReply = { status: 422, payload: { error: "copy_too_large", error_description: "A month is too large for a copy." } };
+  const driggsby = new FakeDriggsby();
+  const first = await sync(answered(driggsby));
+  await assert.rejects(sync([tooLarge], {}, { env: first.env }), refusal((message) => message === "A month is too large for a copy."));
+
+  let asked = 0;
+  const watchReplies = (seen: SyncSeen): SyncReply => (++asked === 1 ? { status: 200, payload: driggsby.answer(seen.body) } : tooLarge);
+  await assert.rejects(sync(watchReplies, { watch: true }, { env: first.env, maxChecks: 5 }), refusal((message) => message === "A month is too large for a copy."));
+  assert.equal(asked, 2);
+
+  const env = await environment();
+  const large = new FakeDriggsby();
+  large.rowsPerAnswer = 1;
+  await assert.rejects(sync(partway(large, [tooLarge]), {}, { env }), refusal((message) => message === "A month is too large for a copy."));
+  assert.deepEqual(tables(join(env.homeDirectory, ".driggsby", "driggsby.db")), []);
+  assert.equal(count(first.path, "cash_transactions"), 3);
 });
 
 test("--watch keeps going when its very first check can't reach Driggsby, and stops when Pro ends", async () => {

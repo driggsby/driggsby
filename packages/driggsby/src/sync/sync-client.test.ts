@@ -89,6 +89,9 @@ test("a limit past a minute is Driggsby's sentence; a minute's limit and a serve
     [{ status: 429, payload: { error: "rate_limited" }, headers: { "Retry-After": "3600" } }, null],
     [{ status: 503, payload: { error: "busy" } }, null],
     [{ status: 503, payload: { error: "busy" }, headers: { "Retry-After": "nonsense" } }, null],
+    // A busy Driggsby may ask for a longer wait, up to an hour.
+    [{ status: 503, payload: { error: "busy" }, headers: { "Retry-After": "300" } }, 300_000],
+    [{ status: 503, payload: { error: "busy" }, headers: { "Retry-After": "7200" } }, null],
     [{ status: 502, raw: "<html>bad gateway</html>" }, null],
   ];
   for (const [reply, wait] of cases) {

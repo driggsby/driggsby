@@ -28,7 +28,13 @@ export const PARTWAY_PATIENCE_MS = 10 * 60_000;
 export const PARTWAY_RETRY_MS = 5_000;
 
 export async function check(store: SyncStore, session: DeploySession, clock: Clock): Promise<Outcome> {
-  const sent = store.held();
+  let sent: HeldCopy;
+  try {
+    sent = store.held();
+  } catch (error) {
+    if (error instanceof StoreBusy) return { kind: "store-busy" };
+    throw error;
+  }
   const first = await requestSync(session, sent);
   if (first.kind !== "ok") return first;
   let update: CopyUpdate;

@@ -84,8 +84,14 @@ export class Copy implements SyncStore {
     }
   }
 
+  // A damaged file reads as damaged, and one another program holds as
+  // busy, between checks as during an update.
   held(): HeldCopy {
-    return this.rebuild ? {} : readHeld(this.db);
+    try {
+      return this.rebuild ? {} : readHeld(this.db);
+    } catch (error) {
+      throw updateFailure(error);
+    }
   }
 
   begin(): CopyUpdate {

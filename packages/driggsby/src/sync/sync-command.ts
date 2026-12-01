@@ -177,6 +177,13 @@ interface Watch {
   interval: number;
 }
 
+// After a busy check, the longer of the watch's interval and the wait
+// Driggsby asked for, within the watch's longest.
+function waitAfter(trouble: Trouble | null, interval: number): number {
+  const asked = trouble?.kind === "busy" ? (trouble.retryAfterMs ?? 0) : 0;
+  return Math.min(MAX_CHECK_INTERVAL_MS, Math.max(interval, asked));
+}
+
 async function watch(w: Watch): Promise<void> {
   const say = w.options.json ? w.io.err : w.io.out;
   let interval = w.interval;
@@ -184,8 +191,10 @@ async function watch(w: Watch): Promise<void> {
   let trouble = w.firstTrouble === null ? null : troubleLine(w.firstTrouble, interval);
   let summarized = trouble === null;
   if (trouble !== null) say(trouble);
+  let wait = waitAfter(w.firstTrouble, interval);
   for (let checks = 0; w.runtime.maxChecks === undefined || checks < w.runtime.maxChecks; checks += 1) {
-    await w.runtime.sleep(interval);
+    await w.runtime.sleep(wait);
+    wait = interval;
     // Moved or deleted (an agent starting over, say): stop rather than keep
     // updating a file no one can find.
     if (!w.store.stillAtPath()) {
@@ -202,6 +211,7 @@ async function watch(w: Watch): Promise<void> {
         say(line);
         trouble = line;
       }
+      wait = waitAfter(outcome, interval);
       continue;
     }
     interval = checkInterval(outcome.checkAgainMs);

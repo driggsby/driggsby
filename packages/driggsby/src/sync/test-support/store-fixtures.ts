@@ -27,11 +27,13 @@ export function answerFor(driggsby: FakeDriggsby, held: HeldCopy): OkAnswer {
 export function update(store: SyncStore, driggsby: FakeDriggsby, checkedAt = "2026-12-01T15:30:05Z"): ApplyResult {
   const copy = store.begin();
   try {
+    // As the command does: until Driggsby says complete and the copy's own
+    // rule agrees.
     let answer = answerFor(driggsby, copy.held());
-    copy.apply(answer);
-    while (!answer.complete) {
+    let unfinished = copy.apply(answer);
+    while (!answer.complete || unfinished.length > 0) {
       answer = answerFor(driggsby, copy.held());
-      copy.apply(answer);
+      unfinished = copy.apply(answer);
     }
     return copy.commit(checkedAt, answer.dataAsOf);
   } catch (error) {

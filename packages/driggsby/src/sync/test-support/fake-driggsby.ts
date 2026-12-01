@@ -8,7 +8,7 @@
 // lands, holds every listed piece.
 import { createHash } from "node:crypto";
 
-import type { ColumnType, SyncTableName, SyncValue } from "../sync-client.ts";
+import { type ColumnType, pieceOf, type SyncTableName, type SyncValue } from "../sync-client.ts";
 
 export interface FakeTable {
   columns: [string, ColumnType][];
@@ -21,7 +21,6 @@ interface HeldTable {
   pieces?: Record<string, string>;
 }
 
-const MONTH = /^[0-9]{4}-[0-9]{2}$/;
 
 // Two months of card charges, one buy, no items, an account and two
 // holdings.
@@ -103,15 +102,11 @@ export class FakeDriggsby {
   }
 }
 
-export function pieceKey(value: SyncValue): string {
-  return typeof value === "string" && MONTH.test(value) ? value : "other";
-}
-
 function pieces(table: FakeTable): Record<string, SyncValue[][]> {
   if (table.pieceColumn === null) return { all: table.rows };
   const at = table.columns.findIndex(([name]) => name === table.pieceColumn);
   const grouped: Record<string, SyncValue[][]> = {};
-  for (const row of table.rows) (grouped[pieceKey(row[at] ?? null)] ??= []).push(row);
+  for (const row of table.rows) (grouped[pieceOf(row[at] ?? null)] ??= []).push(row);
   return grouped;
 }
 

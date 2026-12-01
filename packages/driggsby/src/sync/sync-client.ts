@@ -53,7 +53,7 @@ export type SyncAnswer =
   | { kind: "needs-pro"; message: string }
   // A limit that lasts longer than a minute, in Driggsby's words.
   | { kind: "limited"; message: string }
-  // retryAfterMs: how long Driggsby asked to wait, when a minute or less.
+  // retryAfterMs: how long Driggsby asked to wait, when it asked.
   | { kind: "busy"; retryAfterMs: number | null }
   | { kind: "offline" };
 
@@ -113,7 +113,10 @@ export async function requestSync(session: DeploySession, held: HeldCopy, option
     return { kind: "limited", message: description };
   }
   if (response.status === 429 || response.status >= 500) {
-    return { kind: "busy", retryAfterMs: Number.isInteger(retryAfter) && retryAfter >= 1 && retryAfter <= 60 ? retryAfter * 1000 : null };
+    // A minute's limit asks for a minute at most; a busy Driggsby may ask
+    // for up to an hour.
+    const longest = response.status === 429 ? 60 : 3600;
+    return { kind: "busy", retryAfterMs: Number.isInteger(retryAfter) && retryAfter >= 1 && retryAfter <= longest ? retryAfter * 1000 : null };
   }
   if (response.status !== 200) {
     // Any other refusal says what to do in Driggsby's own words.
