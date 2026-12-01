@@ -242,9 +242,9 @@ export const SYNC_HELP = `Keep a local SQLite copy of your Driggsby data current
 Brings ~/.driggsby/driggsby.db up to date with your card and bank
 transactions, investment activity, the items in itemized charges, your
 accounts and your holdings. The first run downloads everything; after that,
-only the tables that changed. Run it before relying on the copy: when
+only what changed. Run it before relying on the copy: when
 nothing changed it takes about a second. With --watch it keeps checking
-once a minute until you stop it (Ctrl+C). Updating the copy needs Driggsby
+about once a minute until you stop it (Ctrl+C). Updating the copy needs Driggsby
 Pro and Node.js 22.13 or newer. Uses your saved sign-in
 (npx driggsby@latest login).
 
@@ -257,7 +257,7 @@ also hold your saved sign-in.
 Usage: npx driggsby@latest sync [--watch] [--json]
 
 Options:
-      --watch  Keep the copy current, checking once a minute
+      --watch  Keep the copy current, checking about once a minute
       --json   Print each result as one JSON object, for scripts
   -h, --help   Print help
 `;

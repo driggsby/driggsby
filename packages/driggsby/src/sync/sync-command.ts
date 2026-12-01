@@ -1,9 +1,10 @@
 // driggsby sync: bring ~/.driggsby/driggsby.db, the local SQLite copy of
-// the person's Driggsby data, up to date once, or (with --watch) once a
-// minute until stopped. Each check sends the tags the copy holds and writes
-// only the tables that changed, all at once. Plain output is for a person
-// or an agent reading the terminal; with --json, stdout carries only one
-// JSON object per result and status lines go to stderr.
+// the person's Driggsby data, up to date once, or (with --watch) as often
+// as Driggsby asks (about once a minute) until stopped. Each check sends
+// the tags the copy holds and writes only what changed, all at once
+// (sync-update.ts). Plain output is for a person or an agent reading the
+// terminal; with --json, stdout carries only one JSON object per result and
+// status lines go to stderr.
 import { existsSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -11,13 +12,13 @@ import { apiBaseUrl } from "../api/base-url.ts";
 import { CliError } from "../cli-error.ts";
 import { type CredentialEnvironment, defaultCredentialEnvironment } from "../credentials/store.ts";
 import { type DeploySession, deployFailure, requireDeploySession } from "../deploy/api-session.ts";
-import { requestSync } from "./sync-client.ts";
+import type { SyncStore } from "./sync-copy.ts";
+import { StoreBusy } from "./sync-errors.ts";
 import {
   busy,
   changeLines,
   COPY_MOVED,
   GIT_WARNING,
-  isoSeconds,
   jsonLine,
   needsPro,
   nodeTooOld,
@@ -25,13 +26,14 @@ import {
   PRO_ENDED,
   STORE_BUSY,
   summary,
-  WATCH_BUSY,
-  WATCH_OFFLINE,
-  WATCH_RECOVERED,
-  WATCH_STARTED,
-  WATCH_STORE_BUSY,
+  watchBusy,
+  watchOffline,
+  watchRecovered,
+  watchStarted,
+  watchStoreBusy,
 } from "./sync-output.ts";
-import { type ApplyResult, openStore, sqliteSupported, StoreBusy, type SyncStore } from "./sync-store.ts";
+import { openStore, sqliteSupported } from "./sync-store.ts";
+import { check, type Outcome } from "./sync-update.ts";
 
 export interface SyncOptions {
   watch: boolean;
@@ -52,17 +54,18 @@ export interface SyncRuntime {
   maxChecks?: number;
 }
 
+// How long a watch waits between checks: as Driggsby's last answer asked,
+// within these bounds, and a minute until it has asked.
 export const CHECK_INTERVAL_MS = 60_000;
+export const MIN_CHECK_INTERVAL_MS = 30_000;
+export const MAX_CHECK_INTERVAL_MS = 3_600_000;
 const RETRY_COMMAND = "npx driggsby@latest sync";
 
-type Outcome =
-  | { kind: "applied"; result: ApplyResult; checkedAt: string }
-  | { kind: "needs-pro"; message: string }
-  | { kind: "limited"; message: string }
-  | { kind: "busy" }
-  | { kind: "offline" }
-  | { kind: "store-busy" };
 type Trouble = Exclude<Outcome, { kind: "applied" | "needs-pro" }>;
+
+export function checkInterval(asked: number): number {
+  return Math.min(MAX_CHECK_INTERVAL_MS, Math.max(MIN_CHECK_INTERVAL_MS, asked));
+}
 
 function defaultIo(): SyncIo {
   // Piped into something that stops reading (head -1): end quietly.
@@ -107,10 +110,11 @@ export async function runSync(
         io.err(GIT_WARNING);
       }
       const first = await check(store, session, runtime);
+      const base = { store, session, options, io, runtime, platform: environment.platform };
       if (first.kind === "applied") {
         io.out(options.json ? jsonLine(store.path, first.result, first.checkedAt) : summary(store.path, first.result, first.checkedAt, environment.platform));
         if (options.watch) {
-          await watch({ store, session, options, io, runtime, platform: environment.platform, firstTrouble: null });
+          await watch({ ...base, firstTrouble: null, interval: checkInterval(first.checkAgainMs) });
         }
         return 0;
       }
@@ -121,30 +125,13 @@ export async function runSync(
       if (!options.watch) {
         throw new CliError(failure(first, store.hasCopy), 1);
       }
-      await watch({ store, session, options, io, runtime, platform: environment.platform, firstTrouble: first });
+      await watch({ ...base, firstTrouble: first, interval: CHECK_INTERVAL_MS });
       return 0;
     } finally {
       store.close();
     }
   } catch (error) {
     throw deployFailure(error, apiBaseUrl(environment.env), RETRY_COMMAND);
-  }
-}
-
-async function check(store: SyncStore, session: DeploySession, runtime: SyncRuntime): Promise<Outcome> {
-  const held = store.heldTags();
-  const answer = await requestSync(session, held);
-  if (answer.kind !== "ok") {
-    return answer;
-  }
-  const checkedAt = isoSeconds(runtime.now());
-  try {
-    return { kind: "applied", result: store.apply(answer, checkedAt, held), checkedAt };
-  } catch (error) {
-    if (error instanceof StoreBusy) {
-      return { kind: "store-busy" };
-    }
-    throw error;
   }
 }
 
@@ -162,17 +149,17 @@ function failure(trouble: Trouble, hasCopy: boolean): string {
 }
 
 // The hourly limit is said once in Driggsby's words; the watch keeps
-// checking each minute, and a check that needs no new rows still passes.
-function troubleLine(trouble: Trouble): string {
+// checking, and a check that needs no new rows still passes.
+function troubleLine(trouble: Trouble, interval: number): string {
   switch (trouble.kind) {
     case "limited":
       return `${trouble.message}\n`;
     case "busy":
-      return WATCH_BUSY;
+      return watchBusy(interval);
     case "offline":
-      return WATCH_OFFLINE;
+      return watchOffline(interval);
     case "store-busy":
-      return WATCH_STORE_BUSY;
+      return watchStoreBusy(interval);
   }
 }
 
@@ -186,16 +173,28 @@ interface Watch {
   // The first check's trouble, when it had any: the copy's summary then
   // prints on the first check that succeeds.
   firstTrouble: Trouble | null;
+  // The wait before the next check, as Driggsby last asked.
+  interval: number;
+}
+
+// After a busy check, the longer of the watch's interval and the wait
+// Driggsby asked for, within the watch's longest.
+function waitAfter(trouble: Trouble | null, interval: number): number {
+  const asked = trouble?.kind === "busy" ? (trouble.retryAfterMs ?? 0) : 0;
+  return Math.min(MAX_CHECK_INTERVAL_MS, Math.max(interval, asked));
 }
 
 async function watch(w: Watch): Promise<void> {
   const say = w.options.json ? w.io.err : w.io.out;
-  say(WATCH_STARTED);
-  let trouble = w.firstTrouble === null ? null : troubleLine(w.firstTrouble);
+  let interval = w.interval;
+  say(watchStarted(interval));
+  let trouble = w.firstTrouble === null ? null : troubleLine(w.firstTrouble, interval);
   let summarized = trouble === null;
   if (trouble !== null) say(trouble);
+  let wait = waitAfter(w.firstTrouble, interval);
   for (let checks = 0; w.runtime.maxChecks === undefined || checks < w.runtime.maxChecks; checks += 1) {
-    await w.runtime.sleep(CHECK_INTERVAL_MS);
+    await w.runtime.sleep(wait);
+    wait = interval;
     // Moved or deleted (an agent starting over, say): stop rather than keep
     // updating a file no one can find.
     if (!w.store.stillAtPath()) {
@@ -207,15 +206,17 @@ async function watch(w: Watch): Promise<void> {
       throw new CliError(needsPro(outcome.message, w.store.hasCopy ? w.store.path : null), 1);
     }
     if (outcome.kind !== "applied") {
-      const line = troubleLine(outcome);
+      const line = troubleLine(outcome, interval);
       if (trouble !== line) {
         say(line);
         trouble = line;
       }
+      wait = waitAfter(outcome, interval);
       continue;
     }
+    interval = checkInterval(outcome.checkAgainMs);
     if (trouble !== null) {
-      say(WATCH_RECOVERED);
+      say(watchRecovered(interval));
       trouble = null;
     }
     if (w.options.json) {
