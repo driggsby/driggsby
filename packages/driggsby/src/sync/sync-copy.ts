@@ -188,6 +188,7 @@ class Update implements CopyUpdate {
       if (key in table.manifest) continue;
       this.deletePiece(name, key, table.pieceColumn);
       this.db.prepare("DELETE FROM driggsby_sync_pieces WHERE name = ? AND piece = ?").run(name, key);
+      this.changed.add(name);
     }
     const insert = this.db.prepare(`INSERT INTO ${quoted(name)} VALUES (${table.columns.map(() => "?").join(", ")})`);
     for (const [key, rows] of Object.entries(table.pieces)) {

@@ -81,6 +81,25 @@ test("a later update replaces exactly the months sent, removes months gone, and 
   });
 });
 
+// Only removed: the copy changed, so it says so, and when.
+test("a month that's gone, with nothing else new, counts as a change", async () => {
+  await inHome(async ({ home, copy }) => {
+    const driggsby = new FakeDriggsby();
+    const store = await openStore(home);
+    update(store, driggsby);
+    driggsby.change((tables) => {
+      const cash = tables.cash_transactions;
+      assert.ok(cash !== undefined);
+      cash.rows = cash.rows.filter((row) => row[1] !== "2026-10");
+    }, "2026-12-01T15:50:00Z");
+    const result = update(store, driggsby, "2026-12-01T15:50:05Z");
+    store.close();
+    assert.deepEqual(result.changed, ["cash_transactions"]);
+    assert.equal(result.dataAsOf, "2026-12-01T15:50:00Z");
+    assert.equal(read(copy, "select count(*) as n from cash_transactions")[0]?.n, 2);
+  });
+});
+
 // A date past 9999 prints a five-digit year: its month is no month.
 test("rows whose month isn't YYYY-MM live in the piece other, and are replaced with it", async () => {
   await inHome(async ({ home, copy }) => {
