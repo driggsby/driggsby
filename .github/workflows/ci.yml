@@ -142,10 +142,15 @@ jobs:
           node --input-type=module -e "
             const { openStore } = await import('./packages/driggsby/dist/sync/sync-store.js');
             const store = await openStore(process.env.SYNC_HOME);
-            const result = store.apply({ kind: 'ok', dataAsOf: '2026-01-01T00:00:00Z', tables: { holdings: { tag: 'a.b', columns: [{ name: 'ticker_symbol', type: 'TEXT' }], rows: [['FAKEA']], rowCount: 1 } } }, '2026-01-01T00:00:05Z');
+            const update = store.begin();
+            update.apply({ kind: 'ok', dataAsOf: '2026-01-01T00:00:00Z', checkAgainAfterMs: 60000, complete: true, tables: { holdings: {
+              check: 'a'.repeat(32), columns: [{ name: 'ticker_symbol', type: 'TEXT' }], pieceColumn: null,
+              manifest: { all: 'b'.repeat(32) }, pieces: { all: [['FAKEA']] } } } });
+            const result = update.commit('2026-01-01T00:00:05Z', '2026-01-01T00:00:00Z');
+            const held = store.held();
             store.close();
-            if (result.counts.holdings !== 1) {
-              throw new Error('unexpected counts');
+            if (result.counts.holdings !== 1 || held.holdings?.check !== 'a'.repeat(32)) {
+              throw new Error('unexpected counts or check');
             }
             // SQLite's error codes reach the CLI on this Node too: a file
             // that isn't SQLite at all reads as not a copy.
