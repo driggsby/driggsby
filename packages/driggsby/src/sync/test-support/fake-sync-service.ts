@@ -2,6 +2,8 @@
 // script each answer and read back what the command sent.
 import { createServer, type Server } from "node:http";
 
+import { FakeDriggsby } from "./fake-driggsby.ts";
+
 export interface SyncSeen {
   method: string;
   url: string;
@@ -43,7 +45,7 @@ export async function startFakeSyncService(reply: (seen: SyncSeen, index: number
         return;
       }
       if ("partway" in answer) {
-        const body = JSON.stringify(firstAnswer());
+        const body = JSON.stringify(new FakeDriggsby().answer(JSON.stringify({ version: 2, tables: {} })));
         response.writeHead(200, { "Content-Type": "application/json", "Content-Length": String(body.length) });
         response.write(body.slice(0, 40));
         if (answer.partway === "drop") {
@@ -72,33 +74,9 @@ export async function startFakeSyncService(reply: (seen: SyncSeen, index: number
   };
 }
 
-// An answer that sends every table, with made-up rows.
-export function firstAnswer(dataAsOf = "2026-12-01T15:30:00Z"): Record<string, unknown> {
-  return {
-    data_as_of: dataAsOf,
-    tables: {
-      cash_transactions: sentTable("t1.c1", [["transaction_ref", "TEXT"], ["amount", "REAL"], ["counts_as_spend", "BOOLEAN"], ["tags", "JSON TEXT"]], [
-        ["txn_one", 4.5, 1, "[]"],
-        ["txn_two", 61.2, 1, "[\"groceries\"]"],
-      ]),
-      investment_activity: sentTable("t2.c2", [["name", "TEXT"], ["quantity", "REAL"]], [["Buy FAKEA", 1]]),
-      cash_transaction_items: sentTable("t3.c3", [["item_name", "TEXT"]], []),
-      accounts: sentTable("t4.c4", [["account_ref", "TEXT"], ["current_balance_amount", "REAL"], ["available_account_data", "JSON TEXT"]], [
-        ["acct_one", 1200.5, "[]"],
-      ]),
-      holdings: sentTable("t5.c5", [["ticker_symbol", "TEXT"], ["quantity", "REAL"]], [["FAKEA", 10.5], ["FAKEB", 20]]),
-    },
-  };
-}
-
-export const FIRST_TAGS = { cash_transactions: "t1.c1", investment_activity: "t2.c2", cash_transaction_items: "t3.c3", accounts: "t4.c4", holdings: "t5.c5" };
-
-export function sentTable(tag: string, columns: [string, string][], rows: unknown[][]): Record<string, unknown> {
-  return { tag, columns: columns.map(([name, type]) => ({ name, type })), rows, row_count: rows.length };
-}
-
-export function unchangedAnswer(tags: Record<string, string>, dataAsOf = "2026-12-01T15:31:00Z"): Record<string, unknown> {
-  return { data_as_of: dataAsOf, tables: Object.fromEntries(Object.entries(tags).map(([name, tag]) => [name, { tag, unchanged: true }])) };
+// The made-up Driggsby's answer to what the copy sent.
+export function answered(driggsby: FakeDriggsby): (seen: SyncSeen) => SyncReply {
+  return (seen) => ({ status: 200, payload: driggsby.answer(seen.body) });
 }
 
 export const HOURLY_LIMIT_SENTENCE = "Your copy has had many updates from Driggsby in the last hour. It can update again within the hour.";

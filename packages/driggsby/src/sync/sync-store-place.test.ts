@@ -11,7 +11,7 @@ import { test } from "node:test";
 
 import { CliError } from "../cli-error.ts";
 import { CANT_OPEN_MESSAGE, checkFiles, checkFolder, FOLDER_NOT_PRIVATE_MESSAGE, makePrivate, NOT_A_COPY_MESSAGE, NOT_YOURS_MESSAGE, openStore } from "./sync-store.ts";
-import { FIRST, inHome } from "./test-support/store-fixtures.ts";
+import { FakeDriggsby, inHome, update } from "./test-support/store-fixtures.ts";
 
 const posix = { skip: process.platform === "win32" };
 const uid = process.getuid?.() ?? 0;
@@ -21,7 +21,7 @@ const refusedWith = (text: string) => (error: unknown): boolean => error instanc
 test("a missing ~/.driggsby is made private, and the copy is the account's alone", posix, async () => {
   await inHome(async ({ home, folder, copy }) => {
     const store = await openStore(home);
-    store.apply(FIRST, "2026-12-01T15:30:05Z");
+    update(store, new FakeDriggsby());
     store.close();
     assert.equal(mode(folder), 0o700);
     assert.equal(mode(copy), 0o600);
@@ -180,7 +180,7 @@ test("a file at the copy's place that isn't a Driggsby copy is never touched", p
 test("once it is known to be a copy, it and the files beside it become the account's alone", posix, async () => {
   await inHome(async ({ home, copy }) => {
     const first = await openStore(home);
-    first.apply(FIRST, "2026-12-01T15:30:05Z");
+    update(first, new FakeDriggsby());
     first.close();
     chmodSync(copy, 0o644);
     writeFileSync(`${copy}-wal`, "");
@@ -197,7 +197,7 @@ test("once it is known to be a copy, it and the files beside it become the accou
 test("narrowing a copy's modes never follows a link beside it", posix, async () => {
   await inHome(async ({ home, copy }) => {
     const first = await openStore(home);
-    first.apply(FIRST, "2026-12-01T15:30:05Z");
+    update(first, new FakeDriggsby());
     first.close();
     const target = join(home, "notes.txt");
     writeFileSync(target, "made-up notes");
@@ -213,7 +213,7 @@ test("narrowing a copy's modes never follows a link beside it", posix, async () 
 test("a copy this account can't reach says so, never that it isn't a copy", { skip: process.platform === "win32" || uid === 0 }, async () => {
   await inHome(async ({ home, folder }) => {
     const first = await openStore(home);
-    first.apply(FIRST, "2026-12-01T15:30:05Z");
+    update(first, new FakeDriggsby());
     first.close();
     chmodSync(folder, 0o000);
     try {

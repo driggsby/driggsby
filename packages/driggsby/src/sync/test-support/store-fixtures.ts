@@ -5,25 +5,42 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import type { SyncAnswer, TableAnswer } from "../sync-client.ts";
+import { type HeldCopy, readAnswer, type SyncAnswer } from "../sync-client.ts";
+import type { ApplyResult, SyncStore } from "../sync-copy.ts";
+import { FakeDriggsby } from "./fake-driggsby.ts";
 
 export type OkAnswer = Extract<SyncAnswer, { kind: "ok" }>;
 
-export function sent(tag: string, columns: [string, "TEXT" | "REAL" | "INTEGER" | "BOOLEAN" | "JSON TEXT"][], rows: (string | number | null)[][]): TableAnswer {
-  return { tag, columns: columns.map(([name, type]) => ({ name, type })), rows, rowCount: rows.length };
+// What the made-up Driggsby answers a copy holding `held`, read as the CLI
+// reads an answer.
+export function answerFor(driggsby: FakeDriggsby, held: HeldCopy): OkAnswer {
+  const tables = Object.fromEntries(
+    Object.entries(held).map(([name, table]) => [name, table.check === null ? { pieces: table.pieces } : { check: table.check, pieces: table.pieces }]),
+  );
+  const answer = readAnswer(driggsby.answer(JSON.stringify({ version: 2, tables })));
+  if (answer?.kind !== "ok") throw new Error("the made-up answer didn't read");
+  return answer;
 }
 
-export function answer(tables: OkAnswer["tables"], dataAsOf = "2026-12-01T15:30:00Z"): OkAnswer {
-  return { kind: "ok", dataAsOf, tables };
+// One whole update, as the command makes one: answers until complete,
+// then one commit.
+export function update(store: SyncStore, driggsby: FakeDriggsby, checkedAt = "2026-12-01T15:30:05Z"): ApplyResult {
+  const copy = store.begin();
+  try {
+    let answer = answerFor(driggsby, copy.held());
+    copy.apply(answer);
+    while (!answer.complete) {
+      answer = answerFor(driggsby, copy.held());
+      copy.apply(answer);
+    }
+    return copy.commit(checkedAt, answer.dataAsOf);
+  } catch (error) {
+    copy.rollback();
+    throw error;
+  }
 }
 
-export const FIRST = answer({
-  cash_transactions: sent("a.1", [["transaction_ref", "TEXT"], ["amount", "REAL"], ["counts_as_spend", "BOOLEAN"], ["tags", "JSON TEXT"]], [
-    ["txn_one", 4.5, 1, "[]"],
-    ["txn_two", 61, 1, "[\"groceries\"]"],
-  ]),
-  holdings: sent("h.1", [["ticker_symbol", "TEXT"], ["quantity", "REAL"], ["row_number", "INTEGER"]], [["FAKEA", 10.5, 1], ["FAKEB", 20, 2]]),
-});
+export { FakeDriggsby };
 
 export interface Home {
   home: string;

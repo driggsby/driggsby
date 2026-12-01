@@ -2,7 +2,7 @@
   "mcpServers": {
     "driggsby": {
       "command": "npx",
-      "args": ["--prefix", "${CLAUDE_PLUGIN_DATA}", "-y", "driggsby@0.14.0", "channel"]
+      "args": ["--prefix", "${CLAUDE_PLUGIN_DATA}", "-y", "driggsby@0.15.0", "channel"]
     }
   }
 }

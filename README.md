@@ -172,8 +172,8 @@ this machine up to date, at `~/.driggsby/driggsby.db`: your card and bank
 transactions (`cash_transactions`), investment activity
 (`investment_activity`), the items in itemized charges
 (`cash_transaction_items`), your accounts (`accounts`) and your holdings
-(`holdings`). The first run downloads everything; after that, only the
-tables that changed, and a run with nothing new takes about a second. The
+(`holdings`). The first run downloads everything; after that, only what
+changed, and a run with nothing new takes about a second. The
 transaction, investment and item tables match the ones `query_cash_sql`,
 `query_investment_sql` and `query_item_sql` query, so the same SQL works on
 the file, over every row.
@@ -187,7 +187,7 @@ Run `sync` before relying on the copy. Its `driggsby_sync` table says when
 the copy last checked with Driggsby (`checked_at`) and when its data last
 changed (`data_as_of`), both in UTC, and each account's
 `available_account_data` says how current that account's data is.
-`--watch` keeps the copy current, checking once a minute until you stop it
+`--watch` keeps the copy current, checking about once a minute until you stop it
 with Ctrl+C; `--json` prints one JSON object per result, for scripts.
 Updating the copy needs Driggsby Pro and Node.js 22.13 or newer; without
 Pro the copy stays as it was.
