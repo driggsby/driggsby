@@ -142,7 +142,11 @@ class Update implements CopyUpdate {
   }
 
   held(): HeldCopy {
-    return readHeld(this.db);
+    try {
+      return readHeld(this.db);
+    } catch (error) {
+      throw updateFailure(error);
+    }
   }
 
   apply(answer: OkAnswer): SyncTableName[] {

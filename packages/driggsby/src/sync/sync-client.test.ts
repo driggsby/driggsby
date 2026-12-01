@@ -100,6 +100,8 @@ test("a signed-out or wrong sign-in, and any other refusal, say what to do", asy
   assert.equal(await refused({ status: 401, payload: { error: "invalid_token" } }), SIGN_IN_AGAIN_MESSAGE);
   assert.equal(await refused({ status: 403, payload: { error: "cli_sign_in_required", error_description: "anything" } }), SYNC_NOT_AVAILABLE_MESSAGE);
   assert.equal(await refused({ status: 403, payload: { error: "no_workspace", error_description: "Finish setup first.\u0007" } }), "Finish setup first.");
+  assert.equal(await refused({ status: 422, payload: { error: "copy_too_large", error_description: "A month is too large for a copy." } }),
+    "A month is too large for a copy.");
   assert.equal(await refused({ status: 400, raw: "not json" }), TROUBLE);
 });
 

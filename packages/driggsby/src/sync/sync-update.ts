@@ -2,7 +2,7 @@
 // anything is new, land every answer it takes in one update of the copy,
 // committed once. A first copy too large for one answer takes several in a
 // row; partway, a short slow-down, a busy Driggsby or a dropped connection
-// is waited out (up to ten minutes in all), so a large copy takes longer
+// is waited out (up to ten minutes without progress), so a large copy takes longer
 // but finishes rather than starting over. Anything else partway rolls the
 // whole update back, leaving the copy as it was.
 import type { DeploySession } from "../deploy/api-session.ts";
@@ -63,14 +63,15 @@ async function fill(update: CopyUpdate, first: OkAnswer, sent: HeldCopy, session
     if (again.kind !== "ok") return again;
     answer = again;
   }
-  const giveUpAt = clock.now().getTime() + PARTWAY_PATIENCE_MS;
   for (let answers = 1; ; answers += 1) {
     // Driggsby's word that it's complete, and the copy's own: a table it
     // made again (edited by hand) may lack pieces Driggsby thought it held.
     const unfinished = update.apply(answer);
     if (answer.complete && unfinished.length === 0) return answer;
     if (answers >= MAX_ANSWERS) return { kind: "busy", retryAfterMs: null };
-    const next = await nextAnswer(update.held(), session, clock, giveUpAt);
+    // Ten minutes without progress: each answer that lands starts the
+    // patience again.
+    const next = await nextAnswer(update.held(), session, clock, clock.now().getTime() + PARTWAY_PATIENCE_MS);
     if (next.kind !== "ok") return next;
     answer = next;
   }

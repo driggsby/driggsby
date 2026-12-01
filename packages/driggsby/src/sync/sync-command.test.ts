@@ -12,6 +12,7 @@ import { COPY_MOVED, STORE_BUSY } from "./sync-output.ts";
 import { MAX_ANSWERS, PARTWAY_PATIENCE_MS, PARTWAY_RETRY_MS } from "./sync-update.ts";
 import { FakeDriggsby } from "./test-support/fake-driggsby.ts";
 import { answered, HOURLY_LIMIT_SENTENCE, hourlyLimit, startFakeSyncService, type SyncReply, type SyncSeen } from "./test-support/fake-sync-service.ts";
+import { read } from "./test-support/store-fixtures.ts";
 
 // Every made-up home folder, each holding a made-up copy, goes when this
 // file's tests end.
@@ -78,22 +79,8 @@ async function sync(
 const refusal = (check: (message: string) => boolean) => (error: unknown): boolean => error instanceof CliError && error.exitCode === 1 && check(error.message);
 const PRO_SENTENCE = "Driggsby Pro is needed for this.";
 const noPro: SyncReply = { status: 402, payload: { error: "plan_required", error_description: PRO_SENTENCE } };
-const count = (path: string, table: string): unknown => {
-  const db = new DatabaseSync(path);
-  try {
-    return db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n;
-  } finally {
-    db.close();
-  }
-};
-const tables = (path: string): unknown[] => {
-  const db = new DatabaseSync(path);
-  try {
-    return db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all().map((row) => row.name);
-  } finally {
-    db.close();
-  }
-};
+const count = (path: string, table: string): unknown => read(path, `SELECT count(*) AS n FROM ${table}`)[0]?.n;
+const tables = (path: string): unknown[] => read(path, "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").map((row) => row.name);
 // A large first copy: one row an answer, and the answers after the first
 // as given.
 const partway = (driggsby: FakeDriggsby, later: SyncReply[]) => (seen: SyncSeen, index: number): SyncReply =>
@@ -199,6 +186,21 @@ test("partway, the hourly limit rolls the whole update back", async () => {
   });
   await assert.rejects(sync(partway(driggsby, [hourlyLimit()]), {}, { env: first.env }), refusal((message) => message === HOURLY_LIMIT_SENTENCE));
   assert.deepEqual([count(first.path, "cash_transactions"), count(first.path, "holdings")], [3, 2]);
+});
+
+// Ten minutes without progress, not ten minutes in all: a large copy whose
+// answers keep coming, however long it takes, is never given up partway.
+test("partway, a copy still making progress after ten minutes is never given up", async () => {
+  const driggsby = new FakeDriggsby();
+  driggsby.rowsPerAnswer = 1;
+  const slow: SyncReply = { status: 429, payload: { error: "rate_limited" }, headers: { "Retry-After": "60" } };
+  // Five pieces, one an answer; three minutes of slow-downs before each
+  // answer after the first: twelve minutes of waiting in all.
+  const replies = (seen: SyncSeen, index: number): SyncReply => (index % 4 === 0 ? { status: 200, payload: driggsby.answer(seen.body) } : slow);
+  const { code, waits, path } = await sync(replies);
+  assert.equal(code, 0);
+  assert.equal(waits.reduce((sum, wait) => sum + wait, 0), 12 * 60_000);
+  assert.equal(count(path, "cash_transactions"), 3);
 });
 
 test("partway, a Driggsby busy for ten minutes gives up and leaves no copy behind", async () => {

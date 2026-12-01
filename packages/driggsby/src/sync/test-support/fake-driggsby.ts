@@ -50,7 +50,7 @@ export class FakeDriggsby {
     this.tables = tables;
   }
 
-  // A write: every check moves, as a data version would.
+  // A write: every check moves, as a write on Driggsby would.
   change(write: (tables: Partial<Record<SyncTableName, FakeTable>>) => void, dataAsOf?: string): void {
     write(this.tables);
     this.version += 1;
