@@ -57,6 +57,11 @@ export class FakeDriggsby {
     if (dataAsOf !== undefined) this.dataAsOf = dataAsOf;
   }
 
+  // A table's check now, 32 hex characters as Driggsby's are.
+  checkOf(name: SyncTableName): string {
+    return createHash("sha256").update(`check ${name} ${String(this.version)}`).digest("hex").slice(0, 32);
+  }
+
   answer(body: string): Record<string, unknown> {
     const request = JSON.parse(body) as { tables?: Record<string, HeldTable> };
     const held = request.tables ?? {};
@@ -64,7 +69,7 @@ export class FakeDriggsby {
     let complete = true;
     const tables: Record<string, unknown> = {};
     for (const [name, table] of Object.entries(this.tables) as [SyncTableName, FakeTable][]) {
-      const check = `${name}-v${String(this.version)}`;
+      const check = this.checkOf(name);
       const mine = held[name] ?? {};
       if (mine.check === check) {
         tables[name] = { check, unchanged: true };

@@ -17,10 +17,10 @@ export const SYNC_TABLES = ["cash_transactions", "investment_activity", "cash_tr
 export type SyncTableName = (typeof SYNC_TABLES)[number];
 export const COLUMN_TYPES = ["TEXT", "REAL", "INTEGER", "BOOLEAN", "JSON TEXT"] as const;
 export type ColumnType = (typeof COLUMN_TYPES)[number];
-// What Driggsby takes back as a tag: printable ASCII, at most 200
-// characters. An answer's tags are checked against it, and so are the tags
-// the copy sends back.
-export const TAG = /^[\x21-\x7e]{1,200}$/;
+// What Driggsby takes back as a tag: 32 lowercase hex characters. An
+// answer's tags are checked against it, and so are the tags the copy sends
+// back.
+export const TAG = /^[0-9a-f]{32}$/;
 // A month piece: four ASCII digits, a dash, two ASCII digits, and nothing
 // else. The copy's SQL uses the same rule (sync-copy.ts).
 export const MONTH = /^[0-9]{4}-[0-9]{2}$/;
@@ -159,9 +159,10 @@ function readTable(value: unknown): TableAnswer | null {
   if (pieceColumn !== null && at === -1) return null;
   const manifest = readManifest(value.manifest, pieceColumn !== null);
   if (manifest === null || !isRecord(value.pieces)) return null;
-  const pieces: Record<string, SyncValue[][]> = {};
+  // No inherited names: a piece called "constructor" is no listed piece.
+  const pieces = Object.create(null) as Record<string, SyncValue[][]>;
   for (const [key, rows] of Object.entries(value.pieces)) {
-    if (!(key in manifest)) return null;
+    if (!Object.hasOwn(manifest, key)) return null;
     const read = readRows(rows, columns.length, (row) => at === -1 || pieceOf(row[at] ?? null) === key);
     if (read === null) return null;
     pieces[key] = read;
@@ -189,7 +190,7 @@ function readManifest(value: unknown, byMonth: boolean): Record<string, string> 
   if (!isRecord(value)) return null;
   const entries = Object.entries(value);
   if (entries.length > MAX_PIECES) return null;
-  const manifest: Record<string, string> = {};
+  const manifest = Object.create(null) as Record<string, string>;
   for (const [key, tag] of entries) {
     const known = byMonth ? MONTH.test(key) || key === OTHER_PIECE : key === ALL_PIECE;
     if (!known || typeof tag !== "string" || !TAG.test(tag)) return null;

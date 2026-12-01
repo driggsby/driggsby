@@ -27,10 +27,11 @@ export interface ApplyResult {
   dataAsOf: string | null;
 }
 
-// One update in progress: held() sees its own writes.
+// One update in progress: held() sees its own writes; apply() returns the
+// tables the answer changed that the copy, by its own rule, hasn't finished.
 export interface CopyUpdate {
   held: () => HeldCopy;
-  apply: (answer: OkAnswer) => void;
+  apply: (answer: OkAnswer) => SyncTableName[];
   commit: (checkedAt: string, dataAsOf: string) => ApplyResult;
   rollback: () => void;
 }
@@ -144,12 +145,12 @@ class Update implements CopyUpdate {
     return readHeld(this.db);
   }
 
-  apply(answer: OkAnswer): void {
+  apply(answer: OkAnswer): SyncTableName[] {
     try {
-      for (const name of SYNC_TABLES) {
+      return SYNC_TABLES.filter((name) => {
         const table = answer.tables[name];
-        if (table !== undefined && !("unchanged" in table)) this.applyTable(name, table);
-      }
+        return table !== undefined && !("unchanged" in table) && !this.applyTable(name, table);
+      });
     } catch (error) {
       throw updateFailure(error);
     }
@@ -173,7 +174,8 @@ class Update implements CopyUpdate {
 
   // Table and column names were checked against fixed rules before this
   // (sync-client.ts); values are always bound, never written into SQL.
-  private applyTable(name: SyncTableName, table: ChangedTable): void {
+  // Returns whether the table finished: its check kept.
+  private applyTable(name: SyncTableName, table: ChangedTable): boolean {
     if (!this.sameShape(name, table)) {
       this.db.exec(`DROP TABLE IF EXISTS ${quoted(name)}`);
       this.db.exec(`CREATE TABLE ${quoted(name)} (${table.columns.map((column) => `${quoted(column.name)} ${column.type}`).join(", ")})`);
@@ -183,9 +185,13 @@ class Update implements CopyUpdate {
       this.db.prepare("DELETE FROM driggsby_sync_pieces WHERE name = ?").run(name);
       this.changed.add(name);
     }
+    // How the table splits, first (readHeld reads its pieces by it), and no
+    // check until the end says it finished.
+    this.db.prepare("INSERT INTO driggsby_sync_tables (name, check_tag, piece_column) VALUES (?, NULL, ?) " +
+      "ON CONFLICT (name) DO UPDATE SET check_tag = NULL, piece_column = excluded.piece_column").run(name, table.pieceColumn);
     const tags = this.db.prepare("INSERT INTO driggsby_sync_pieces (name, piece, tag) VALUES (?, ?, ?) ON CONFLICT (name, piece) DO UPDATE SET tag = excluded.tag");
     for (const key of Object.keys(readHeld(this.db)[name]?.pieces ?? {})) {
-      if (key in table.manifest) continue;
+      if (Object.hasOwn(table.manifest, key)) continue;
       this.deletePiece(name, key, table.pieceColumn);
       this.db.prepare("DELETE FROM driggsby_sync_pieces WHERE name = ? AND piece = ?").run(name, key);
       this.changed.add(name);
@@ -202,9 +208,8 @@ class Update implements CopyUpdate {
     const pieces = readHeld(this.db)[name]?.pieces ?? {};
     const listed = Object.entries(table.manifest);
     const complete = table.check !== null && listed.length === Object.keys(pieces).length && listed.every(([key, tag]) => pieces[key] === tag);
-    this.db.prepare("INSERT INTO driggsby_sync_tables (name, check_tag, piece_column) VALUES (?, ?, ?) " +
-      "ON CONFLICT (name) DO UPDATE SET check_tag = excluded.check_tag, piece_column = excluded.piece_column")
-      .run(name, complete ? table.check : null, table.pieceColumn);
+    if (complete) this.db.prepare("UPDATE driggsby_sync_tables SET check_tag = ? WHERE name = ?").run(table.check, name);
+    return complete;
   }
 
   // The file's table has these columns, in order, and splits by the same
@@ -216,8 +221,10 @@ class Update implements CopyUpdate {
       JSON.stringify(declared) === JSON.stringify(table.columns.map((column) => [column.name, column.type]));
   }
 
+  // A table kept whole has one piece; a month table's pieces are months and
+  // other (readHeld keeps only those).
   private deletePiece(name: SyncTableName, key: string, pieceColumn: string | null): void {
-    if (pieceColumn === null || key === ALL_PIECE) {
+    if (pieceColumn === null) {
       this.db.exec(`DELETE FROM ${quoted(name)}`);
     } else if (key === OTHER_PIECE) {
       this.db.exec(`DELETE FROM ${quoted(name)} WHERE ${NOT_A_MONTH(quoted(pieceColumn))}`);
@@ -227,23 +234,30 @@ class Update implements CopyUpdate {
   }
 }
 
-// Only tags Driggsby would take back, for tables the file has: a tag edited
-// by hand would refuse every sync, and without it its piece comes again.
+// Only tags Driggsby would take back, for tables the file has, and only
+// pieces of the table's own kind ("all" for a table kept whole; months and
+// other for a month table): a tag edited by hand would refuse every sync,
+// and without it its piece comes again.
 function readHeld(db: DatabaseSync): HeldCopy {
   const held: HeldCopy = {};
   // A new file has none of sync's tables until its first update.
   if (db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name IN ('driggsby_sync_tables', 'driggsby_sync_pieces')").get()?.n !== 2) {
     return held;
   }
-  const table = (name: SyncTableName): HeldTable => (held[name] ??= { check: null, pieces: {} });
-  for (const row of db.prepare("SELECT name, check_tag FROM driggsby_sync_tables").all()) {
+  const table = (name: SyncTableName): HeldTable => (held[name] ??= { check: null, pieces: Object.create(null) as Record<string, string> });
+  const byMonth = new Map<SyncTableName, boolean>();
+  for (const row of db.prepare("SELECT name, check_tag, piece_column FROM driggsby_sync_tables").all()) {
     const name = known(row.name, db);
-    if (name !== undefined) table(name).check = typeof row.check_tag === "string" && TAG.test(row.check_tag) ? row.check_tag : null;
+    if (name === undefined) continue;
+    byMonth.set(name, row.piece_column !== null);
+    table(name).check = typeof row.check_tag === "string" && TAG.test(row.check_tag) ? row.check_tag : null;
   }
   for (const row of db.prepare("SELECT name, piece, tag FROM driggsby_sync_pieces").all()) {
     const name = known(row.name, db);
-    const piece = typeof row.piece === "string" && (MONTH.test(row.piece) || row.piece === OTHER_PIECE || row.piece === ALL_PIECE) ? row.piece : undefined;
-    if (name !== undefined && piece !== undefined && typeof row.tag === "string" && TAG.test(row.tag)) table(name).pieces[piece] = row.tag;
+    const monthly = name === undefined ? undefined : byMonth.get(name);
+    if (name === undefined || monthly === undefined || typeof row.piece !== "string" || typeof row.tag !== "string" || !TAG.test(row.tag)) continue;
+    const ofItsKind = monthly ? MONTH.test(row.piece) || row.piece === OTHER_PIECE : row.piece === ALL_PIECE;
+    if (ofItsKind) table(name).pieces[row.piece] = row.tag;
   }
   return held;
 }

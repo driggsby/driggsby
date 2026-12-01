@@ -34,13 +34,13 @@ const first = (): Record<string, unknown> => new FakeDriggsby().answer(JSON.stri
 test("it posts the held tags with the saved sign-in and no browser headers, and reads every table", async () => {
   const fake = await startFakeSyncService(() => ({ status: 200, payload: first() }));
   try {
-    const held: HeldCopy = { holdings: { check: "h-v1", pieces: { all: "a".repeat(32) } }, accounts: { check: null, pieces: {} } };
+    const held: HeldCopy = { holdings: { check: "b".repeat(32), pieces: { all: "a".repeat(32) } }, accounts: { check: null, pieces: {} } };
     const answer = await requestSync({ baseUrl: fake.baseUrl, token: SESSION_TOKEN }, held);
     const [sent] = fake.seen;
     assert.ok(sent !== undefined);
     assert.deepEqual([sent.method, sent.url, sent.headers.authorization, sent.headers["content-type"], sent.headers.origin],
       ["POST", "/cli/sync", `Bearer ${SESSION_TOKEN}`, "application/json", undefined]);
-    assert.deepEqual(JSON.parse(sent.body), { version: 2, tables: { holdings: { check: "h-v1", pieces: { all: "a".repeat(32) } }, accounts: { pieces: {} } } });
+    assert.deepEqual(JSON.parse(sent.body), { version: 2, tables: { holdings: { check: "b".repeat(32), pieces: { all: "a".repeat(32) } }, accounts: { pieces: {} } } });
 
     assert.ok(answer.kind === "ok");
     assert.equal(answer.dataAsOf, "2026-12-01T15:30:00Z");
@@ -61,10 +61,10 @@ test("it posts the held tags with the saved sign-in and no browser headers, and 
 });
 
 test("an unchanged table carries only its check, and a table this CLI doesn't know is left out", async () => {
-  const payload = { ...first(), tables: { holdings: { check: "h-v1", unchanged: true }, balance_history: { check: "x", unchanged: true } } };
+  const payload = { ...first(), tables: { holdings: { check: "b".repeat(32), unchanged: true }, balance_history: { check: "d".repeat(32), unchanged: true } } };
   const { answer } = await ask({ status: 200, payload });
   assert.ok(answer.kind === "ok");
-  assert.deepEqual(answer.tables, { holdings: { check: "h-v1", unchanged: true } });
+  assert.deepEqual(answer.tables, { holdings: { check: "b".repeat(32), unchanged: true } });
 });
 
 test("a month files under itself; anything else under other", () => {
@@ -147,19 +147,25 @@ test("an answer that isn't well formed is trouble, never written", async () => {
     withTable("holdings", (table) => { table.pieces = { all: [["FAKEA", 1]] }; }),
     withTable("holdings", (table) => { table.pieces = { all: [["FAKEA", { nested: true }, 1]] }; }),
     withTable("holdings", (table) => { table.pieces = { all: [["FAKEA", true, 1]] }; }),
-    withTable("holdings", (table) => { table.manifest = { "2026-11": "t" }; table.pieces = {}; }),
+    withTable("holdings", (table) => { table.manifest = { "2026-11": "c".repeat(32) }; table.pieces = {}; }),
     withTable("holdings", (table) => { table.check = 7; }),
     withTable("holdings", (table) => { table.check = "has a space"; }),
+    // Only a tag Driggsby would take back: 32 lowercase hex characters.
+    withTable("holdings", (table) => { table.check = "x".repeat(32); }),
+    withTable("holdings", (table) => { table.check = "C".repeat(32); }),
+    // A key every object inherits is no listed piece.
+    withTable("holdings", (table) => { table.pieces = { constructor: [] }; }),
+    withTable("cash_transactions", (table) => { table.pieces = { toString: [] }; }),
     withTable("cash_transactions", (table) => { table.piece_column = "missing_column"; }),
     withTable("cash_transactions", (table) => { table.piece_column = "amount"; }),
-    withTable("cash_transactions", (table) => { table.manifest = { all: "t" }; table.pieces = {}; }),
-    withTable("cash_transactions", (table) => { table.manifest = { "2026-6": "t" }; table.pieces = {}; }),
+    withTable("cash_transactions", (table) => { table.manifest = { all: "c".repeat(32) }; table.pieces = {}; }),
+    withTable("cash_transactions", (table) => { table.manifest = { "2026-6": "c".repeat(32) }; table.pieces = {}; }),
     withTable("cash_transactions", (table) => { table.manifest = { "2026-11": "x".repeat(201) }; table.pieces = {}; }),
     withTable("cash_transactions", (table) => { table.pieces = { "2026-09": [] }; }),
     withTable("cash_transactions", (table) => { table.pieces = { "2026-10": [["txn_x", "2026-11", 1, 1, "[]"]] }; }),
-    withTable("cash_transactions", (table) => { table.manifest = { other: "t" }; table.pieces = { other: [["txn_x", "2026-11", 1, 1, "[]"]] }; }),
+    withTable("cash_transactions", (table) => { table.manifest = { other: "c".repeat(32) }; table.pieces = { other: [["txn_x", "2026-11", 1, 1, "[]"]] }; }),
     withTable("cash_transactions", (table) => {
-      table.manifest = Object.fromEntries(Array.from({ length: 2001 }, (_, index) => [`${String(1000 + Math.floor(index / 12))}-${String((index % 12) + 1).padStart(2, "0")}`, "t"]));
+      table.manifest = Object.fromEntries(Array.from({ length: 2001 }, (_, index) => [`${String(1000 + Math.floor(index / 12))}-${String((index % 12) + 1).padStart(2, "0")}`, "c".repeat(32)]));
       table.pieces = {};
     }),
     { ...good, tables: { ...(good.tables as Record<string, unknown>), holdings: { check: "h", unchanged: "true" } } },

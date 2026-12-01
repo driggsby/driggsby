@@ -44,7 +44,7 @@ test("a first update makes each table as declared, with its values, and records 
     const held = reopened.held();
     assert.deepEqual(Object.keys(held.cash_transactions?.pieces ?? {}).sort(), ["2026-10", "2026-11"]);
     assert.deepEqual(Object.keys(held.holdings?.pieces ?? {}), ["all"]);
-    assert.deepEqual(answerFor(driggsby, held).tables.cash_transactions, { check: "cash_transactions-v1", unchanged: true });
+    assert.deepEqual(answerFor(driggsby, held).tables.cash_transactions, { check: driggsby.checkOf("cash_transactions"), unchanged: true });
     reopened.close();
   });
 });
@@ -341,7 +341,7 @@ test("a stored tag or piece Driggsby wouldn't take back is never sent", async ()
     update(store, new FakeDriggsby());
     store.close();
     const edit = new DatabaseSync(copy);
-    edit.exec(`update driggsby_sync_tables set check_tag = '${"x".repeat(300)}' where name = 'cash_transactions';` +
+    edit.exec(`update driggsby_sync_tables set check_tag = '${"x".repeat(32)}' where name = 'cash_transactions';` +
       "update driggsby_sync_pieces set piece = '2026-1' where name = 'cash_transactions' and piece = '2026-10'");
     edit.close();
     const reopened = await openStore(home);
@@ -350,6 +350,28 @@ test("a stored tag or piece Driggsby wouldn't take back is never sent", async ()
     assert.equal(cash.check, null);
     assert.deepEqual(Object.keys(cash.pieces), ["2026-11"]);
     reopened.close();
+  });
+});
+
+// "all" is a piece only of a table kept whole, and a month only of a table
+// split by month: a hand-added one of the other kind would otherwise be
+// sent, missing from the listing, and its replacement would empty the
+// whole table while every month kept its tag.
+test("a hand-added piece of the other kind is never sent, and never empties a table", async () => {
+  await inHome(async ({ home, copy }) => {
+    const driggsby = new FakeDriggsby();
+    const store = await openStore(home);
+    update(store, driggsby);
+    const edit = new DatabaseSync(copy);
+    edit.exec(`insert into driggsby_sync_pieces values ('cash_transactions', 'all', '${"a".repeat(32)}'), ('accounts', '2026-11', '${"b".repeat(32)}')`);
+    edit.close();
+    const held = store.held();
+    assert.deepEqual(Object.keys(held.cash_transactions?.pieces ?? {}).sort(), ["2026-10", "2026-11"]);
+    assert.deepEqual(Object.keys(held.accounts?.pieces ?? {}), ["all"]);
+    driggsby.change((tables) => { tables.cash_transactions?.rows.push(["txn_new", "2026-09", 1, 1, "[]"]); });
+    update(store, driggsby);
+    store.close();
+    assert.equal(read(copy, "select count(*) as n from cash_transactions")[0]?.n, 4);
   });
 });
 

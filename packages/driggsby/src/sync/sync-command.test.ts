@@ -145,7 +145,7 @@ test("a second sync sends the tags it holds, and with nothing new says the copy 
   const cash = body.tables.cash_transactions;
   assert.equal(body.version, 2);
   assert.ok(cash !== undefined);
-  assert.equal(cash.check, "cash_transactions-v1");
+  assert.equal(cash.check, driggsby.checkOf("cash_transactions"));
   assert.deepEqual(Object.keys(cash.pieces).sort(), ["2026-10", "2026-11"]);
   assert.ok(io.stdout().includes("Your Driggsby copy is up to date"));
   assert.doesNotMatch(io.stdout(), /updated/);
@@ -213,8 +213,29 @@ test("partway, a Driggsby busy for ten minutes gives up and leaves no copy behin
 test("partway past the most answers one update may take, it rolls back as busy", async () => {
   const stuck = { tables: {}, data_as_of: "2026-12-01T15:30:00Z", check_again_after: 60, complete: false };
   const env = await environment();
-  await assert.rejects(sync(() => ({ status: 200, payload: stuck }), {}, { env }), refusal((message) => message.includes("Driggsby is busy")));
+  let asked = 0;
+  const reply = (): SyncReply => {
+    asked += 1;
+    return { status: 200, payload: stuck };
+  };
+  await assert.rejects(sync(reply, {}, { env }), refusal((message) => message.includes("Driggsby is busy")));
+  assert.equal(asked, MAX_ANSWERS);
   assert.deepEqual(tables(join(env.homeDirectory, ".driggsby", "driggsby.db")), []);
+});
+
+// Driggsby says complete, but the copy made a table again (its columns
+// were edited by hand) and lacks pieces Driggsby believed it held: never
+// commit a table the copy's own rule calls unfinished; ask again.
+test("when its own rule finds a table unfinished, it asks again rather than commit it", async () => {
+  const driggsby = new FakeDriggsby();
+  const first = await sync(answered(driggsby));
+  const edit = new DatabaseSync(first.path);
+  edit.exec("ALTER TABLE cash_transactions ADD COLUMN my_note TEXT");
+  edit.close();
+  driggsby.change((all) => { all.cash_transactions?.rows.push(["txn_new", "2026-11", 1, 1, "[]"]); });
+  const { seen } = await sync(answered(driggsby), {}, { env: first.env });
+  assert.equal(seen.length, 2);
+  assert.equal(count(first.path, "cash_transactions"), 4);
 });
 
 // Its first answer was for tags the copy no longer holds.
@@ -352,9 +373,4 @@ test("a copy another sync holds while this one opens it says so", async () => {
 test("on Windows the hint names Python's sqlite3 module", async () => {
   const { io } = await sync(answered(new FakeDriggsby()), {}, { env: await environment("win32") });
   assert.match(io.stdout(), /Python's sqlite3 module/);
-});
-
-test("the patience partway and the answer bound are what they say", () => {
-  assert.equal(PARTWAY_PATIENCE_MS, 600_000);
-  assert.equal(MAX_ANSWERS, 200);
 });

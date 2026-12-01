@@ -65,8 +65,10 @@ async function fill(update: CopyUpdate, first: OkAnswer, sent: HeldCopy, session
   }
   const giveUpAt = clock.now().getTime() + PARTWAY_PATIENCE_MS;
   for (let answers = 1; ; answers += 1) {
-    update.apply(answer);
-    if (answer.complete) return answer;
+    // Driggsby's word that it's complete, and the copy's own: a table it
+    // made again (edited by hand) may lack pieces Driggsby thought it held.
+    const unfinished = update.apply(answer);
+    if (answer.complete && unfinished.length === 0) return answer;
     if (answers >= MAX_ANSWERS) return { kind: "busy", retryAfterMs: null };
     const next = await nextAnswer(update.held(), session, clock, giveUpAt);
     if (next.kind !== "ok") return next;
