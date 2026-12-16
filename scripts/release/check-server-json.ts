@@ -15,8 +15,8 @@ const EXPECTED_REPO_ID = "1207393125";
 const EXPECTED_WEBSITE_URL = "https://driggsby.com/docs/mcp";
 const EXPECTED_ICON_ORIGIN = "https://driggsby.com";
 const SEMVER_PATTERN = /^[0-9]+\.[0-9]+\.[0-9]+$/;
-const PNG_SIZE_PATTERN = /^[0-9]+x[0-9]+$/;
-const CONTROL_CHAR_PATTERN = /[\p{Cc}]/u;
+const PNG_SIZE_PATTERN = /^[1-9][0-9]*x[1-9][0-9]*$/;
+const CONTROL_CHAR_PATTERN = /[\p{Cc}\p{Cf}\p{Cs}]/u;
 
 const ALLOWED_ROOT_KEYS = new Set([
   "$schema",
@@ -149,6 +149,8 @@ for (const entry of rawIcons) {
   if (
     parsed.origin !== EXPECTED_ICON_ORIGIN ||
     parsed.href !== src ||
+    /[?#]/.test(src) ||
+    parsed.pathname.includes("//") ||
     parsed.username !== "" ||
     parsed.password !== "" ||
     parsed.search !== "" ||

@@ -339,11 +339,6 @@ Before creating a release tag:
    `package-lock.json` (`npm install`).
 2. Run `just verify` and `just check-npm-package`.
 3. Merge the PR to `main`.
-
-Pushing a `driggsby-vX.Y.Z` tag also runs `.github/workflows/publish-mcp-registry.yml`
-to publish `server.json` to the Official MCP Registry via GitHub OIDC. If a
-registry publish fails, recover by triggering `Publish to MCP Registry`
-manually (`workflow_dispatch`) from `main`.
 4. Sync local `main` with `origin/main`.
 5. Create and push the tag from the current `origin/main` commit:
 
@@ -351,6 +346,12 @@ manually (`workflow_dispatch`) from `main`.
 git tag driggsby-vX.Y.Z origin/main
 git push origin driggsby-vX.Y.Z
 ```
+
+Pushing a `driggsby-vX.Y.Z` tag also runs `.github/workflows/publish-mcp-registry.yml`
+to publish `server.json` to the Official MCP Registry via GitHub OIDC. If a
+registry publish fails, recover by triggering `Publish to MCP Registry`
+manually (`workflow_dispatch`) from `main` (it publishes whatever version
+`server.json` on `main` holds, so run it before merging a newer version bump).
 
 The release workflow rejects tags that are not on current `origin/main`, and
 rejects tags whose version does not match the package version. It then

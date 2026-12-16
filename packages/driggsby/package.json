@@ -1,7 +1,7 @@
 {
   "name": "driggsby",
   "version": "0.15.0",
-  "description": "Read-only Plaid CLI and MCP setup for personal finances in Claude Code, Codex, and the terminal.",
+  "description": "Personal finance CLI and MCP setup with read-only Plaid bank access for Claude Code, Codex, and the terminal.",
   "keywords": [
     "driggsby",
     "mcp",

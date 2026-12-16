@@ -107,7 +107,7 @@ jobs:
 
           work_dir="$(mktemp -d)"
           cleanup() {
-            if [[ -x "${work_dir}/mcp-publisher" ]]; then
+            if [[ -f "${work_dir}/mcp-publisher" && ! -L "${work_dir}/mcp-publisher" && -x "${work_dir}/mcp-publisher" ]]; then
               "${work_dir}/mcp-publisher" logout >/dev/null 2>&1 || true
             fi
             rm -rf "${work_dir}" "${HOME}/.config/mcp-publisher"
