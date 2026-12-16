@@ -1,0 +1,28 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.driggsby/driggsby",
+  "title": "Driggsby",
+  "description": "Personal finance MCP server with read-only Plaid access for balances, transactions, SQL, and rules.",
+  "version": "0.15.0",
+  "websiteUrl": "https://driggsby.com/docs/mcp",
+  "icons": [
+    {
+      "src": "https://driggsby.com/apple-touch-icon.png",
+      "mimeType": "image/png",
+      "sizes": [
+        "180x180"
+      ]
+    }
+  ],
+  "repository": {
+    "url": "https://github.com/driggsby/driggsby",
+    "source": "github",
+    "id": "1207393125"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://app.driggsby.com/mcp"
+    }
+  ]
+}

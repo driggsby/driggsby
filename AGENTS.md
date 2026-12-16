@@ -185,9 +185,10 @@ When implementing a feature, fix, or release change:
      lines. The 500-line source gate is enforced by
      `scripts/check_source_line_lengths.sh`.
    - For release behavior, inspect `.github/workflows/release.yml`,
-     `.github/workflows/pr-security.yml`, `packages/driggsby/package.json`,
-     `packages/deploy/package.json`, `packages/sdk/package.json`, and
-     `scripts/release/*`.
+     `.github/workflows/publish-mcp-registry.yml`,
+     `.github/workflows/pr-security.yml`, `server.json`,
+     `packages/driggsby/package.json`, `packages/deploy/package.json`,
+     `packages/sdk/package.json`, and `scripts/release/*`.
 
 3. Implement carefully.
    - Keep TypeScript strict and boring: explicit types, straightforward control
@@ -329,15 +330,20 @@ driggsby-vX.Y.Z
 Before creating a release tag:
 
 1. Update the version in `packages/driggsby/package.json`,
-   `packages/deploy/package.json`, `packages/sdk/package.json`, and the
-   workspace root `package.json`; update `packages/driggsby/package.json`'s
-   exact-pinned `dependencies` on `@driggsby/deploy` and `@driggsby/sdk` to
-   the same version (the packages version in lockstep and the
-   publish-surface check fails on any mismatch); set the same version in
-   `plugins/driggsby/.mcp.json`; then refresh `package-lock.json`
-   (`npm install`).
+   `packages/deploy/package.json`, `packages/sdk/package.json`, the
+   workspace root `package.json`, and `server.json`; update
+   `packages/driggsby/package.json`'s exact-pinned `dependencies` on
+   `@driggsby/deploy` and `@driggsby/sdk` to the same version (the packages
+   version in lockstep and the publish-surface check fails on any mismatch);
+   set the same version in `plugins/driggsby/.mcp.json`; then refresh
+   `package-lock.json` (`npm install`).
 2. Run `just verify` and `just check-npm-package`.
 3. Merge the PR to `main`.
+
+Pushing a `driggsby-vX.Y.Z` tag also runs `.github/workflows/publish-mcp-registry.yml`
+to publish `server.json` to the Official MCP Registry via GitHub OIDC. If a
+registry publish fails, recover by triggering `Publish to MCP Registry`
+manually (`workflow_dispatch`) from `main`.
 4. Sync local `main` with `origin/main`.
 5. Create and push the tag from the current `origin/main` commit:
 
