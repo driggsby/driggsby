@@ -11,3 +11,4 @@ verify: required-check
 
 check-npm-package:
     node scripts/release/check-npm-publish-surface.ts
+    node scripts/release/check-server-json.ts

@@ -192,3 +192,6 @@ jobs:
 
       - name: Validate the packed npm package
         run: node scripts/release/check-npm-publish-surface.ts
+
+      - name: Validate MCP Registry manifest
+        run: node scripts/release/check-server-json.ts

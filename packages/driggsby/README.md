@@ -1,8 +1,11 @@
 # Driggsby
 
-[Driggsby](https://driggsby.com) is an MCP server for personal finance. You
-link accounts through Plaid, and your AI client gets
-read-only MCP tools for transactions, balances, investments, and debts.
+[Driggsby](https://driggsby.com) is an MCP server and CLI for personal finance.
+You link checking, savings, credit cards, brokerages, and loans read-only
+through Plaid, and your AI agents get OAuth MCP tools, read-only SQL,
+scheduled automations, transaction rules, and a CLI for local SQLite sync and dashboards.
+
+**Documentation:** [Docs Hub](https://driggsby.com/docs) · [Claude Code](https://driggsby.com/docs/claude-code) · [Codex](https://driggsby.com/docs/codex) · [CLI](https://driggsby.com/docs/cli) · [MCP Reference](https://driggsby.com/docs/mcp) · [Security](https://driggsby.com/security) · [Pricing](https://driggsby.com/pricing)
 
 ## Setup
 

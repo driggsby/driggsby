@@ -1,0 +1,131 @@
+name: Publish to MCP Registry
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-mcp-registry
+  cancel-in-progress: false
+
+on:
+  push:
+    tags:
+      - "driggsby-v*"
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          fetch-depth: 1
+          fetch-tags: false
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6
+        with:
+          node-version: "24"
+
+      - name: Verify publish target and server.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          main_sha="$(git ls-remote --exit-code origin refs/heads/main | awk '$2 == "refs/heads/main" { print $1 }')"
+          if [[ ! "${main_sha}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Could not resolve origin refs/heads/main." >&2
+            exit 1
+          fi
+          head_sha="$(git rev-parse --verify HEAD)"
+          if [[ "${GITHUB_SHA}" != "${main_sha}" || "${head_sha}" != "${main_sha}" ]]; then
+            echo "Commit ${GITHUB_SHA} (HEAD ${head_sha}) is not current origin refs/heads/main (${main_sha})." >&2
+            exit 1
+          fi
+
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            if [[ "${GITHUB_REF}" != "refs/heads/main" ]]; then
+              echo "Manual MCP Registry publish is only allowed from refs/heads/main (got ${GITHUB_REF})." >&2
+              exit 1
+            fi
+            node scripts/release/check-server-json.ts
+          elif [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF}" == "refs/tags/${GITHUB_REF_NAME}" ]]; then
+            if [[ ! "${GITHUB_REF_NAME}" =~ ^driggsby-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "Invalid release tag: ${GITHUB_REF_NAME}" >&2
+              exit 1
+            fi
+            tag_version="${GITHUB_REF_NAME#driggsby-v}"
+            node scripts/release/check-server-json.ts "${tag_version}"
+          else
+            echo "Unsupported event/ref: ${GITHUB_EVENT_NAME} ${GITHUB_REF_TYPE} ${GITHUB_REF}" >&2
+            exit 1
+          fi
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      MCP_PUBLISHER_VERSION: "v1.8.34"
+      MCP_PUBLISHER_SHA256: "30151c42b54148b753b35822aad96b3c408455adbd253a88a41acf94b00a8692"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          fetch-depth: 1
+          fetch-tags: false
+          persist-credentials: false
+
+      - name: Re-verify target commit and publish to MCP Registry
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$(uname -s)" != "Linux" || "$(uname -m)" != "x86_64" ]]; then
+            echo "Expected Linux x86_64 runner for pinned mcp-publisher digest." >&2
+            exit 1
+          fi
+
+          main_sha="$(git ls-remote --exit-code origin refs/heads/main | awk '$2 == "refs/heads/main" { print $1 }')"
+          if [[ ! "${main_sha}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Could not resolve origin refs/heads/main." >&2
+            exit 1
+          fi
+          head_sha="$(git rev-parse --verify HEAD)"
+          if [[ "${GITHUB_SHA}" != "${main_sha}" || "${head_sha}" != "${main_sha}" ]]; then
+            echo "Commit ${GITHUB_SHA} (HEAD ${head_sha}) is no longer current origin refs/heads/main (${main_sha})." >&2
+            exit 1
+          fi
+
+          work_dir="$(mktemp -d)"
+          cleanup() {
+            if [[ -f "${work_dir}/mcp-publisher" && ! -L "${work_dir}/mcp-publisher" && -x "${work_dir}/mcp-publisher" ]]; then
+              "${work_dir}/mcp-publisher" logout >/dev/null 2>&1 || true
+            fi
+            rm -rf "${work_dir}" "${HOME}/.config/mcp-publisher"
+          }
+          trap cleanup EXIT
+
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}/${archive}"
+          curl --fail --location --proto '=https' --proto-redir '=https' --tlsv1.2 --max-time 60 \
+            --silent --show-error --output "${work_dir}/${archive}" "${url}"
+          printf '%s  %s\n' "${MCP_PUBLISHER_SHA256}" "${work_dir}/${archive}" | sha256sum -c -
+          tar --no-same-owner --no-same-permissions -xzf "${work_dir}/${archive}" -C "${work_dir}" mcp-publisher
+
+          if [[ ! -f "${work_dir}/mcp-publisher" || -L "${work_dir}/mcp-publisher" ]]; then
+            echo "Extracted mcp-publisher is missing or is a symlink." >&2
+            exit 1
+          fi
+
+          "${work_dir}/mcp-publisher" validate
+          "${work_dir}/mcp-publisher" login github-oidc
+          "${work_dir}/mcp-publisher" publish --skip-existing

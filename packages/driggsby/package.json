@@ -1,13 +1,26 @@
 {
   "name": "driggsby",
   "version": "0.15.0",
-  "description": "Set up and build on Driggsby, the MCP server for personal finance.",
+  "description": "Personal finance CLI and MCP setup with read-only Plaid bank access for Claude Code, Codex, and the terminal.",
+  "keywords": [
+    "driggsby",
+    "mcp",
+    "mcp-server",
+    "plaid",
+    "plaid-cli",
+    "personal-finance",
+    "claude-code",
+    "codex",
+    "cli",
+    "sql",
+    "ai-agents"
+  ],
   "license": "Apache-2.0 AND OFL-1.1",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/driggsby/driggsby.git"
   },
-  "homepage": "https://driggsby.com",
+  "homepage": "https://driggsby.com/docs/cli",
   "type": "module",
   "bin": {
     "driggsby": "bin/driggsby.js"
