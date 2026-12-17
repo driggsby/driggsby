@@ -1,5 +1,7 @@
 # Driggsby
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-driggsby-driggsby-f05e7f55/badge.svg)](https://www.tensorblock.co/mcp/servers/github-driggsby-driggsby-f05e7f55)
+
 [Driggsby](https://driggsby.com) is an MCP server and CLI for personal finance.
 You link checking, savings, credit cards, brokerages, and loans read-only
 through Plaid, and your AI agents get OAuth MCP tools, read-only SQL,
